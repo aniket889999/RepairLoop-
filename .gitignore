@@ -8,3 +8,21 @@ target/
 .env.*
 !.env.example
 application-local.properties
+# Frontend dependencies and build files
+frontend/node_modules/
+frontend/dist/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+# Frontend dependencies and build files
+frontend/node_modules/
+frontend/dist/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

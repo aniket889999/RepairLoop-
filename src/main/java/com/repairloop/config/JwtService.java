@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 public class JwtService {
 
     private static final long EXPIRATION_MILLIS =
-            1000L * 60 * 60; // 1 hour
+            1000L * 60 * 60 * 8; // 1 hour
 
     private final SecretKey secretKey;
 

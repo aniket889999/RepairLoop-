@@ -2,6 +2,9 @@
 package com.repairloop.entity;
 
 import jakarta.persistence.*;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
@@ -33,12 +36,26 @@ public class RepairRequest {
     @Column(nullable = false)
     private Long userId;
 
+    @Column(name = "technician_id")
+    private Long technicianId;
+
+    // Estimated repair cost
+    @Column(name = "estimated_cost", precision = 10, scale = 2)
+    private BigDecimal estimatedCost;
+
+    // Expected repair completion date
+    @Column(name = "estimated_completion_date")
+    private LocalDate estimatedCompletionDate;
+
     public RepairRequest() {
     }
 
     @PrePersist
     protected void onCreate() {
-        createdAt = LocalDateTime.now();
+        if (createdAt == null) {
+            createdAt = LocalDateTime.now();
+        }
+
         if (status == null || status.isBlank()) {
             status = "SUBMITTED";
         }
@@ -106,5 +123,30 @@ public class RepairRequest {
 
     public void setUserId(Long userId) {
         this.userId = userId;
+    }
+
+    public Long getTechnicianId() {
+        return technicianId;
+    }
+
+    public void setTechnicianId(Long technicianId) {
+        this.technicianId = technicianId;
+    }
+
+    public BigDecimal getEstimatedCost() {
+        return estimatedCost;
+    }
+
+    public void setEstimatedCost(BigDecimal estimatedCost) {
+        this.estimatedCost = estimatedCost;
+    }
+
+    public LocalDate getEstimatedCompletionDate() {
+        return estimatedCompletionDate;
+    }
+
+    public void setEstimatedCompletionDate(
+            LocalDate estimatedCompletionDate) {
+        this.estimatedCompletionDate = estimatedCompletionDate;
     }
 }
