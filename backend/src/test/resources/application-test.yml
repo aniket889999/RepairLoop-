@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:repairloop-test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE,KEY;DB_CLOSE_DELAY=-1
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: validate
+app:
+  upload:
+    dir: ${java.io.tmpdir}/repairloop-test-uploads
+  seed:
+    demo-data: false
+  jobs:
+    estimate-expiry-cron: "-"
+    stale-request-cron: "-"

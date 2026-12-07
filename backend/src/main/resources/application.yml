@@ -1,0 +1,90 @@
+spring:
+  application:
+    name: repairloop
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/repairloop?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:repairloop}
+    password: ${DB_PASSWORD:repairloop}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none              # schema is owned by Flyway migrations (validated in the h2/test profiles)
+    properties:
+      hibernate:
+        jdbc.time_zone: UTC
+        default_batch_fetch_size: 50
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 26MB
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: always
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:change-me-in-production-this-is-a-dev-only-secret-key}
+    expiration-minutes: ${JWT_EXPIRATION_MINUTES:480}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:*,http://127.0.0.1:*}   # origin patterns
+  upload:
+    dir: ${UPLOAD_DIR:./uploads}
+    max-bytes: 5242880
+    allowed-types: image/jpeg,image/png,image/webp
+  ranking:
+    rating-weight: 0.30
+    expertise-weight: 0.25
+    cost-weight: 0.20
+    availability-weight: 0.15
+    distance-weight: 0.10
+    distance-decay-km: 15
+    notify-top-technicians: 3
+  estimates:
+    validity-days: 7
+  jobs:
+    estimate-expiry-cron: "0 0 * * * *"     # hourly
+    stale-request-cron: "0 0 9 * * *"       # daily 09:00
+  seed:
+    demo-data: ${SEED_DEMO_DATA:true}
+    admin-email: ${ADMIN_EMAIL:admin@repairloop.dev}
+    admin-password: ${ADMIN_PASSWORD:Admin@123}
+
+logging:
+  level:
+    com.repairloop: INFO
+
+---
+# Zero-setup local profile: file-based H2 in MySQL mode (run with --spring.profiles.active=h2)
+spring:
+  config:
+    activate:
+      on-profile: h2
+  datasource:
+    url: jdbc:h2:file:./data/repairloop;MODE=MySQL;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=VALUE,KEY
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  h2:
+    console:
+      enabled: true

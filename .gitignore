@@ -1,27 +1,24 @@
+# Build output
 target/
-.classpath
-.project
-.settings/
-.factorypath
+backend/uploads/
+backend/data/
 *.log
+
+# Environment / secrets
 .env
 .env.*
 !.env.example
 application-local.properties
-# Frontend dependencies and build files
+
+# Frontend
 frontend/node_modules/
 frontend/dist/
 
-# IDE and operating system files
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-# Frontend dependencies and build files
-frontend/node_modules/
-frontend/dist/
-
-# IDE and operating system files
+# IDE and OS files
+.classpath
+.project
+.settings/
+.factorypath
 .vscode/
 .idea/
 .DS_Store
