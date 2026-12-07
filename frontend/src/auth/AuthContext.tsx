@@ -8,6 +8,8 @@ interface AuthState {
   login: (email: string, password: string) => Promise<User>;
   register: (payload: Record<string, unknown>) => Promise<User>;
   logout: () => void;
+  logoutEverywhere: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   hasRole: (...roles: Role[]) => boolean;
 }
 
@@ -46,6 +48,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     login: async (email, password) => accept(await post<AuthResponse>('/api/auth/login', { email, password })),
     register: async (payload) => accept(await post<AuthResponse>('/api/auth/register', payload)),
     logout,
+    logoutEverywhere: async () => {
+      await post<void>('/api/auth/logout-all');
+      logout();
+    },
+    changePassword: async (currentPassword, newPassword) => {
+      accept(await post<AuthResponse>('/api/auth/change-password', { currentPassword, newPassword }));
+    },
     hasRole: (...roles) => !!user && roles.includes(user.role),
   }), [user, ready, logout]);
 

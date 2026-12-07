@@ -1,4 +1,5 @@
 import { CircleMarker, MapContainer, Popup, TileLayer, useMapEvents } from 'react-leaflet';
+import { MAP_ATTRIBUTION, MAP_TILE_URL } from '../lib/config';
 import 'leaflet/dist/leaflet.css';
 
 export interface MapPoint {
@@ -20,8 +21,8 @@ export function MapView({ points, height = 320, onPick }:
     <div className="map" style={{ height }}>
       <MapContainer center={center} zoom={11} scrollWheelZoom={false} style={{ height: '100%' }}>
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution={MAP_ATTRIBUTION}
+          url={MAP_TILE_URL}
         />
         {points.map((p) => (
           <CircleMarker key={p.id} center={[p.lat, p.lng]} radius={p.kind === 'customer' ? 9 : 8}

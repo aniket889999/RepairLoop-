@@ -63,4 +63,11 @@ STEPS=$(jq -r '[.tracking[].toStatus] | join(",")' <<<"$BODY")
   && green "full lifecycle tracked" || fail "unexpected tracking: $STEPS"
 
 call GET /api/admin/stats "$CUST"; expect 403 "admin API is protected"
+
+# Account security
+call POST /api/auth/forgot-password "" "{\"email\":\"c$RUN@smoke.test\"}"; expect 202 "password reset requested"
+call POST /api/auth/reset-password "" '{"token":"not-a-real-token","newPassword":"Whatever@123"}'
+expect 400 "bogus reset token rejected"
+call POST /api/auth/logout-all "$CUST"; expect 204 "signed out everywhere"
+call GET /api/auth/me "$CUST"; expect 401 "revoked token no longer works"
 echo "All $PASS checks passed."

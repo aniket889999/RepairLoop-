@@ -2,34 +2,35 @@ package com.repairloop.service;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.core.io.PathResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.repairloop.common.ApiException;
 import com.repairloop.config.AppProperties;
+import com.repairloop.storage.BlobStore;
 
-/** Stores uploaded device images on disk under random names. */
+/** Validates uploaded device images and stores them under random names in the configured {@link BlobStore}. */
 @Service
 public class FileStorageService {
 
     private static final Map<String, String> EXTENSIONS = Map.of(
             "image/jpeg", ".jpg", "image/png", ".png", "image/webp", ".webp");
 
-    private final Path root;
+    private final BlobStore store;
     private final AppProperties.Upload cfg;
 
-    public FileStorageService(AppProperties props) throws IOException {
+    /** A stored file and its media type. */
+    public record StoredFile(Resource resource, MediaType mediaType) {
+    }
+
+    public FileStorageService(AppProperties props, BlobStore store) {
         this.cfg = props.upload();
-        this.root = Path.of(cfg.dir()).toAbsolutePath().normalize();
-        Files.createDirectories(root);
+        this.store = store;
     }
 
     public String storeImage(MultipartFile file) {
@@ -50,22 +51,24 @@ public class FileStorageService {
         }
         String name = UUID.randomUUID() + EXTENSIONS.get(type);
         try (InputStream in = file.getInputStream()) {
-            Files.copy(in, root.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+            store.put(name, in, file.getSize(), type);
         } catch (IOException e) {
             throw new IllegalStateException("Could not store file", e);
         }
         return name;
     }
 
-    public Resource load(String name) {
+    public StoredFile load(String name) {
         if (!name.matches("[0-9a-f\\-]{36}\\.(jpg|png|webp)")) {
             throw ApiException.notFound("File", name);
         }
-        Path p = root.resolve(name).normalize();
-        if (!p.startsWith(root) || !Files.exists(p)) {
-            throw ApiException.notFound("File", name);
-        }
-        return new PathResource(p);
+        Resource r = store.get(name).orElseThrow(() -> ApiException.notFound("File", name));
+        MediaType type = switch (name.substring(name.lastIndexOf('.') + 1)) {
+            case "png" -> MediaType.IMAGE_PNG;
+            case "webp" -> MediaType.parseMediaType("image/webp");
+            default -> MediaType.IMAGE_JPEG;
+        };
+        return new StoredFile(r, type);
     }
 
     /** Checks magic numbers for JPEG, PNG and WebP. */

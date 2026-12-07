@@ -249,3 +249,10 @@ input:disabled, select:disabled { background: #f1f5f9; }
   .stepper li::before { display: none; }
   .hero h1 { font-size: 2rem; }
 }
+
+/* Account */
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 0; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; }
+.row-between { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+a.user-chip { color: inherit; text-decoration: none; }

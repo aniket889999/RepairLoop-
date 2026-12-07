@@ -10,7 +10,9 @@
 | Business | Use cases, lifecycle state machine, events, notifications | `service/*Service`, `RepairLifecycleService`, `NotificationService` |
 | Algorithms | Pure, unit-tested decision logic | `service/engine/*` |
 | Persistence | JPA entities, repositories, Flyway migrations | `domain/*`, `repository/*`, `db/migration` |
-| Automation | Seeders and scheduled jobs | `seed/*`, `jobs/ScheduledJobs` |
+| Automation | Seeders and scheduled jobs (cluster-safe via a database lease) | `seed/*`, `jobs/ScheduledJobs`, `jobs/JobLock` |
+| Storage | Uploads on local disk or S3-compatible object storage | `storage/*` |
+| Email | SMTP delivery for resets and notifications, asynchronous | `service/EmailService` |
 
 ## 2. Entity–relationship diagram
 
@@ -34,8 +36,10 @@ erDiagram
   REPAIR_REQUESTS ||--o| REVIEWS : "reviewed by"
   TECHNICIANS ||--o{ REVIEWS : receives
   USERS ||--o{ NOTIFICATIONS : receives
+  USERS ||--o{ PASSWORD_RESET_TOKENS : requests
 
-  USERS { bigint id PK; varchar email UK; varchar password_hash; varchar role; boolean enabled }
+  USERS { bigint id PK; varchar email UK; varchar password_hash; varchar role; boolean enabled; int token_version; int failed_login_attempts; datetime locked_until }
+  PASSWORD_RESET_TOKENS { bigint id PK; bigint user_id FK; varchar token_hash UK; datetime expires_at; datetime used_at }
   DEVICE_MODELS { bigint id PK; varchar category; varchar brand; varchar model_name; decimal replacement_cost }
   PARTS { bigint id PK; varchar part_number UK; varchar category; varchar device_category; varchar quality; decimal price; int stock }
   COMPATIBILITY { bigint id PK; bigint device_model_id FK; bigint part_id FK; boolean verified }
@@ -48,7 +52,7 @@ erDiagram
 ```
 
 Specs, skills, symptoms and images are stored in child tables (`*_specs`, `technician_skills`,
-`repair_request_symptoms`, `repair_request_images`) to keep the schema normalised.
+`repair_request_symptoms`, `repair_request_images`) to keep the schema normalised. `job_locks` (one row per scheduled job) is infrastructure and not shown.
 
 ## 3. Repair lifecycle
 
@@ -104,13 +108,20 @@ sequenceDiagram
 
 | Path | Access |
 |---|---|
-| `/api/auth/register`, `/api/auth/login` | public |
+| `/api/auth/register`, `login`, `forgot-password`, `reset-password`, `config` | public |
 | `GET /api/catalog/**`, `/api/parts/**`, `/api/technicians/**`, `/api/files/**`; `POST /api/diagnosis/preview`, `/api/parts/compare`, `/api/analysis/repair-vs-replace` | public |
 | `/api/technician/**` | TECHNICIAN |
 | `/api/admin/**` | ADMIN |
 | everything else | authenticated, with extra per-method `@PreAuthorize` role checks and ownership checks in services |
 
 * Passwords use BCrypt; tokens are HS256 JWTs with a configurable lifetime.
+* Each token carries the user's `token_version`. `JwtAuthenticationFilter` compares it with the database on every
+  request (a primary-key lookup) and also checks that the account is enabled, so logout-everywhere, password
+  changes and admin suspension revoke tokens at once.
+* Sign-in is rate limited per client IP, and accounts lock for 15 minutes after 5 consecutive wrong passwords.
+  Failed attempts are saved even though the request fails (`noRollbackFor`).
+* Password-reset links are 32 random bytes; only their SHA-256 hash is stored. They expire after 30 minutes,
+  work once, and are invalidated when a newer link is requested.
 * Customers can see only their own repairs. Technicians can see open jobs, jobs they quoted for and jobs assigned
   to them. Admins can see everything.
 * Uploads are restricted to JPEG/PNG/WebP, checked by content type **and** magic number, stored under random UUID
@@ -128,5 +139,7 @@ sequenceDiagram
   why a technician is ranked first.
 * **Flyway owns the schema.** Hibernate never alters tables. The H2 and test profiles run Hibernate schema
   validation against the migrated schema to catch mapping drift.
+* **Database leases for jobs.** A `job_locks` row with an expiry acts as a lease, so scheduled jobs run once per
+  tick across replicas without adding a dependency such as ShedLock or Quartz.
 * **Events for side effects.** Notifications are published as domain events, so the core repair logic does not
   depend on how notifications are delivered. Email or SMS could be added as new listeners.

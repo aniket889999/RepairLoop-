@@ -1,4 +1,4 @@
-import { Bell, LogOut, Wrench } from 'lucide-react';
+import { Bell, LogOut, UserCog, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { get } from '../api/client';
@@ -41,7 +41,8 @@ export function Layout() {
               <Link to="/notifications" className="icon-btn" aria-label={`${unread} unread notifications`}>
                 <Bell size={18} />{unread > 0 && <span className="dot">{unread > 9 ? '9+' : unread}</span>}
               </Link>
-              <span className="user-chip">{user.fullName}<small>{user.role.toLowerCase()}</small></span>
+              <Link to="/account" className="user-chip" title="Account and security">{user.fullName}<small>{user.role.toLowerCase()}</small></Link>
+              <Link to="/account" className="icon-btn" aria-label="Account and security"><UserCog size={18} /></Link>
               <button className="icon-btn" onClick={() => { logout(); navigate('/'); }} aria-label="Sign out"><LogOut size={18} /></button>
             </>
           ) : (

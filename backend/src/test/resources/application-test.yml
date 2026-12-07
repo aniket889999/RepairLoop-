@@ -7,10 +7,17 @@ spring:
     hibernate:
       ddl-auto: validate
 app:
+  jwt:
+    secret: test-only-secret-key-that-is-long-enough-0123456789
+  mail:
+    log-content: true
+  security:
+    login-attempts-per-ip: 1000     # per-IP limiting is unit tested; integration tests share 127.0.0.1
   upload:
     dir: ${java.io.tmpdir}/repairloop-test-uploads
   seed:
     demo-data: false
+    admin-password: Admin@123
   jobs:
     estimate-expiry-cron: "-"
     stale-request-cron: "-"

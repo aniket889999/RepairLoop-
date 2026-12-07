@@ -1,5 +1,6 @@
 import { ArrowRight, Cpu, GitCompare, MapPin, Recycle, Search, Timer } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useClientConfig } from '../lib/config';
 
 const FEATURES = [
   { icon: Cpu, title: 'Smart diagnosis', text: 'Pick symptoms and describe the problem. A transparent rule engine suggests the likely repair category.' },
@@ -11,6 +12,7 @@ const FEATURES = [
 ];
 
 export function Home() {
+  const config = useClientConfig();
   return (
     <>
       <section className="hero">
@@ -22,7 +24,7 @@ export function Home() {
             <Link to="/register" className="btn btn-primary">Start a repair <ArrowRight size={16} /></Link>
             <Link to="/parts" className="btn btn-secondary">Find a spare part</Link>
           </div>
-          <p className="muted small">Demo logins: customer@repairloop.dev / Customer@123 · ravi@repairloop.dev / Tech@1234 · admin@repairloop.dev / Admin@123</p>
+          {config?.demoMode && <p className="muted small">Demo logins: customer@repairloop.dev / Customer@123 · ravi@repairloop.dev / Tech@1234 · admin@repairloop.dev / Admin@123</p>}
         </div>
         <div className="hero-card">
           <div className="hero-stat"><strong>₹3,000</strong><span>Estimated repair</span></div>

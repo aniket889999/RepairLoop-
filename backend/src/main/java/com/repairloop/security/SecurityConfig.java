@@ -18,6 +18,7 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import com.repairloop.config.AppProperties;
+import com.repairloop.repository.UserRepository;
 
 @Configuration
 @EnableMethodSecurity
@@ -40,7 +41,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtService jwtService, UserRepository users)
+            throws Exception {
         http
             .cors(c -> { })
             .csrf(AbstractHttpConfigurer::disable)
@@ -49,7 +51,8 @@ public class SecurityConfig {
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/register", "/api/auth/login").permitAll()
+                .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/forgot-password",
+                        "/api/auth/reset-password", "/api/auth/config").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/catalog/**", "/api/parts/**", "/api/technicians/**",
                         "/api/files/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/diagnosis/preview", "/api/parts/compare",
@@ -59,7 +62,7 @@ public class SecurityConfig {
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")
                 .requestMatchers("/api/technician/**").hasRole("TECHNICIAN")
                 .anyRequest().authenticated())
-            .addFilterBefore(new JwtAuthenticationFilter(jwtService), UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(new JwtAuthenticationFilter(jwtService, users), UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 }

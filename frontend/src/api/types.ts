@@ -15,6 +15,7 @@ export interface User {
   createdAt: string; technicianId?: number | null;
 }
 export interface AuthResponse { token: string; expiresInSeconds: number; user: User }
+export interface ClientConfig { demoMode: boolean; emailEnabled: boolean }
 export interface EnumOption { code: string; label: string }
 
 export interface DeviceModel {

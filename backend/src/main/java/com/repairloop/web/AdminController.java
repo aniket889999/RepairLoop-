@@ -81,6 +81,10 @@ public class AdminController {
         }
         if (in.enabled() != null) {
             u.setEnabled(in.enabled());
+            if (in.enabled()) {           // re-enabling also clears a brute-force lock
+                u.setLockedUntil(null);
+                u.setFailedLoginAttempts(0);
+            }
         }
         if (in.role() != null && in.role() != u.getRole()) {
             if (u.getRole() == Role.TECHNICIAN || in.role() == Role.TECHNICIAN) {

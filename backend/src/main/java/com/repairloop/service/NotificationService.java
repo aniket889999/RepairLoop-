@@ -20,7 +20,7 @@ import com.repairloop.repository.TechnicianRepository;
 import com.repairloop.web.dto.AdminDtos.NotificationDto;
 import com.repairloop.web.dto.TechnicianDtos.RecommendationDto;
 
-/** In-app notifications, created automatically from domain events. */
+/** In-app notifications (also emailed when SMTP is configured), created automatically from domain events. */
 @Service
 @Transactional
 public class NotificationService {
@@ -31,10 +31,12 @@ public class NotificationService {
     private final TechnicianRepository technicianRepo;
     private final TechnicianService technicians;
     private final AppProperties props;
+    private final EmailService email;
 
     public NotificationService(NotificationRepository notifications, RepairRequestRepository repairs,
                                RepairEstimateRepository estimates, TechnicianRepository technicianRepo,
-                               TechnicianService technicians, AppProperties props) {
+                               TechnicianService technicians, AppProperties props, EmailService email) {
+        this.email = email;
         this.notifications = notifications;
         this.repairs = repairs;
         this.estimates = estimates;
@@ -50,6 +52,10 @@ public class NotificationService {
         n.setMessage(message);
         n.setLink(link);
         notifications.save(n);
+        if (email.notificationsEnabled() && to.isEnabled()) {
+            String url = link == null ? props.publicUrl() : props.publicUrl().replaceAll("/+$", "") + link;
+            email.send(to.getEmail(), "RepairLoop: " + title, message + "\n\nView it in RepairLoop: " + url);
+        }
     }
 
     @EventListener

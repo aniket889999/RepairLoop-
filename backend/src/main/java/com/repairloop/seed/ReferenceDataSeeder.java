@@ -2,8 +2,11 @@ package com.repairloop.seed;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.slf4j.Logger;
@@ -149,16 +152,36 @@ public class ReferenceDataSeeder implements ApplicationRunner {
 
     private void ensureAdmin() {
         AppProperties.Seed seed = props.seed();
-        if (users.countByRole(Role.ADMIN) > 0 || seed.adminEmail() == null || seed.adminPassword() == null
-                || seed.adminPassword().isBlank()) {
+        if (users.countByRole(Role.ADMIN) > 0 || seed.adminEmail() == null || seed.adminEmail().isBlank()) {
             return;
+        }
+        String password = seed.adminPassword();
+        boolean generated = password == null || password.isBlank();
+        if (generated) {
+            password = randomPassword();
         }
         User admin = new User();
         admin.setFullName("Platform Administrator");
-        admin.setEmail(seed.adminEmail().toLowerCase());
-        admin.setPasswordHash(encoder.encode(seed.adminPassword()));
+        admin.setEmail(seed.adminEmail().trim().toLowerCase(Locale.ROOT));
+        admin.setPasswordHash(encoder.encode(password));
         admin.setRole(Role.ADMIN);
         users.save(admin);
-        log.info("Bootstrap administrator created: {}", admin.getEmail());
+        if (generated) {
+            log.warn("""
+
+                    ================================================================
+                     Bootstrap administrator created: {}
+                     Generated password (shown only once): {}
+                     Sign in and change it from the Account page.
+                    ================================================================""", admin.getEmail(), password);
+        } else {
+            log.info("Bootstrap administrator created: {}", admin.getEmail());
+        }
+    }
+
+    private static String randomPassword() {
+        byte[] bytes = new byte[18];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 }

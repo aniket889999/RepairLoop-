@@ -9,6 +9,9 @@ const AdminCatalog = lazy(() => import('./pages/admin/AdminCatalog').then((m) =>
 const AdminOverview = lazy(() => import('./pages/admin/AdminOverview').then((m) => ({ default: m.AdminOverview })));
 const AdminRepairs = lazy(() => import('./pages/admin/AdminRepairs').then((m) => ({ default: m.AdminRepairs })));
 const AdminUsers = lazy(() => import('./pages/admin/AdminUsers').then((m) => ({ default: m.AdminUsers })));
+const Account = lazy(() => import('./pages/Account').then((m) => ({ default: m.Account })));
+const ForgotPassword = lazy(() => import('./pages/ForgotPassword').then((m) => ({ default: m.ForgotPassword })));
+const ResetPassword = lazy(() => import('./pages/ResetPassword').then((m) => ({ default: m.ResetPassword })));
 const Analyzer = lazy(() => import('./pages/Analyzer').then((m) => ({ default: m.Analyzer })));
 const CustomerDashboard = lazy(() => import('./pages/customer/CustomerDashboard').then((m) => ({ default: m.CustomerDashboard })));
 const Devices = lazy(() => import('./pages/customer/Devices').then((m) => ({ default: m.Devices })));
@@ -41,6 +44,9 @@ export default function App() {
         <Route index element={ready && user ? <Navigate to={homeFor(user.role)} replace /> : <Home />} />
         <Route path="login" element={<Login />} />
         <Route path="register" element={<Register />} />
+        <Route path="forgot-password" element={<ForgotPassword />} />
+        <Route path="reset-password" element={<ResetPassword />} />
+        <Route path="account" element={<RequireRole><Account /></RequireRole>} />
         <Route path="parts" element={<PartsFinder />} />
         <Route path="analyzer" element={<Analyzer />} />
         <Route path="technicians" element={<Technicians />} />

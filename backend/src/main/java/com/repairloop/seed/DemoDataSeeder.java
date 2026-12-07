@@ -174,13 +174,13 @@ public class DemoDataSeeder implements ApplicationRunner {
         AuthResponse r = auth.register(new RegisterRequest(name, email, TECH_PASSWORD, "9800000000",
                 Role.TECHNICIAN, business, city + ", Bengaluru", lat, lng, skills, cats, years, BigDecimal.valueOf(rate)));
         technicians.setVerified(r.user().technicianId(), verified);
-        return new AuthPrincipal(r.user().id(), email, Role.TECHNICIAN.name());
+        return new AuthPrincipal(r.user().id(), email, Role.TECHNICIAN.name(), 0);
     }
 
     private AuthPrincipal customer(String name, String email) {
         AuthResponse r = auth.register(new RegisterRequest(name, email, CUSTOMER_PASSWORD, "9900000000",
                 Role.CUSTOMER, null, null, null, null, null, null, null, null));
-        return new AuthPrincipal(r.user().id(), email, Role.CUSTOMER.name());
+        return new AuthPrincipal(r.user().id(), email, Role.CUSTOMER.name(), 0);
     }
 
     private Long device(AuthPrincipal owner, String brand, String model, String nickname, int year) {

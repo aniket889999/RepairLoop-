@@ -1,5 +1,6 @@
 package com.repairloop.jobs;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -7,19 +8,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.repairloop.config.AppProperties;
 import com.repairloop.domain.EstimateStatus;
 import com.repairloop.domain.RepairEstimate;
 import com.repairloop.domain.RepairRequest;
 import com.repairloop.domain.RepairStatus;
+import com.repairloop.repository.PasswordResetTokenRepository;
 import com.repairloop.repository.RepairEstimateRepository;
 import com.repairloop.repository.RepairRequestRepository;
 import com.repairloop.service.NotificationService;
 import com.repairloop.service.RepairService;
 
-/** Background automation: keeps the marketplace moving without manual intervention. */
+/**
+ * Background automation: keeps the marketplace moving without manual intervention.
+ * Each job takes a database lease first, so only one API instance runs it per tick.
+ */
 @Component
 public class ScheduledJobs {
 
@@ -30,9 +37,16 @@ public class ScheduledJobs {
     private final RepairService repairService;
     private final NotificationService notifications;
     private final AppProperties props;
+    private final PasswordResetTokenRepository resetTokens;
+    private final JobLock locks;
+    private final TransactionTemplate tx;
 
     public ScheduledJobs(RepairEstimateRepository estimates, RepairRequestRepository repairs,
-                         RepairService repairService, NotificationService notifications, AppProperties props) {
+                         RepairService repairService, NotificationService notifications, AppProperties props,
+                         PasswordResetTokenRepository resetTokens, JobLock locks, PlatformTransactionManager txm) {
+        this.resetTokens = resetTokens;
+        this.locks = locks;
+        this.tx = new TransactionTemplate(txm);
         this.estimates = estimates;
         this.repairs = repairs;
         this.repairService = repairService;
@@ -40,8 +54,24 @@ public class ScheduledJobs {
         this.props = props;
     }
 
-    /** Expires stale quotations and reopens requests that have no live quotation left. */
     @Scheduled(cron = "${app.jobs.estimate-expiry-cron}")
+    void scheduledExpireEstimates() {
+        locks.runExclusively("expire-estimates", Duration.ofMinutes(10), () -> tx.execute(s -> expireEstimates()));
+    }
+
+    @Scheduled(cron = "${app.jobs.stale-request-cron}")
+    void scheduledRemindStaleRequests() {
+        locks.runExclusively("remind-stale-requests", Duration.ofMinutes(10),
+                () -> tx.execute(s -> remindStaleRequests()));
+    }
+
+    @Scheduled(cron = "${app.jobs.cleanup-cron:0 30 3 * * *}")
+    void scheduledCleanup() {
+        locks.runExclusively("cleanup", Duration.ofMinutes(10),
+                () -> tx.execute(s -> resetTokens.deleteExpiredBefore(LocalDateTime.now().minusDays(1))));
+    }
+
+    /** Expires stale quotations and reopens requests that have no live quotation left. */
     @Transactional
     public int expireEstimates() {
         List<RepairEstimate> stale = estimates.findByStatusAndValidUntilBefore(EstimateStatus.PENDING,
@@ -61,7 +91,6 @@ public class ScheduledJobs {
     }
 
     /** Re-broadcasts diagnosed requests that received no quotation within 24 hours to a wider set of technicians. */
-    @Scheduled(cron = "${app.jobs.stale-request-cron}")
     @Transactional
     public int remindStaleRequests() {
         List<RepairRequest> stale = repairs.findByStatusAndCreatedAtBefore(RepairStatus.DIAGNOSED,

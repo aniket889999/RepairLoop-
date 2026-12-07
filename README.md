@@ -35,11 +35,14 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (ER diagram, sequence 
 
 ### Option A – Docker (MySQL + API + web, one command)
 ```bash
-cp .env.example .env        # set JWT_SECRET to a long random string
+cp .env.example .env        # fill in JWT_SECRET, DB_PASSWORD, MYSQL_ROOT_PASSWORD (see the comments)
 docker compose up --build
 ```
 * Web app: http://localhost:3000
 * API docs (Swagger UI): http://localhost:8080/swagger-ui.html
+* The stack refuses to start until the required secrets are set. It starts **without demo data**, and the
+  administrator's random password is printed once in the backend log (`docker compose logs backend`).
+  Set `SEED_DEMO_DATA=true` in `.env` for a demo.
 
 ### Option B – Local development without installing MySQL
 Requires Java 21+ and Node 20+.
@@ -55,8 +58,8 @@ make dev-api-mysql   # override DB_URL / DB_USERNAME / DB_PASSWORD if needed
 ```
 
 On first start, the app **automatically** creates the schema (Flyway), loads the reference catalogue (22 device
-models, 47 spare parts, 34 compatibility records, 58 diagnosis rules), creates an administrator, and seeds a demo
-marketplace with repairs at every lifecycle stage.
+models, 47 spare parts, 34 compatibility records, 58 diagnosis rules) and creates an administrator. The local
+development profile (`make dev-api`) also seeds a demo marketplace with repairs at every lifecycle stage.
 
 ## Demo accounts
 
@@ -69,7 +72,9 @@ marketplace with repairs at every lifecycle stage.
 | Technician (appliances) | `meena@repairloop.dev` | `Tech@1234` |
 | Admin | `admin@repairloop.dev` | `Admin@123` |
 
-These are demo credentials for local use. Set `SEED_DEMO_DATA=false` and your own `ADMIN_PASSWORD` for real deployments.
+These accounts exist only when demo data is on: by default in local development, and off by default in Docker and
+production. The login page shows the demo buttons only in demo mode. Without `ADMIN_PASSWORD`, a strong admin
+password is generated and printed once in the log.
 
 ---
 
@@ -132,6 +137,19 @@ without redeploying.
 Allowed transitions are declared in one place. Every change goes through a single service that validates it,
 writes the audit trail and publishes a domain event.
 
+## Security
+
+| Area | What is in place |
+|---|---|
+| Passwords | BCrypt hashes; 8–72 characters; reset by emailed one-time link (30 min, only a SHA-256 hash is stored, older links stop working); change password from the Account page |
+| Sign-in protection | Per-IP rate limit (20 attempts / 5 min → HTTP 429) in the API and again in nginx; account locked for 15 min after 5 wrong passwords (HTTP 423); unknown emails cost the same time as wrong passwords, and reset requests never reveal whether an email exists |
+| Tokens | HS256 JWT with a version claim checked on every request, so **sign out on all devices**, password changes, resets and admin suspension revoke existing tokens immediately |
+| Safe defaults | No usable default secrets: the API will not start without a 32+ character `JWT_SECRET` (and rejects the `.env.example` placeholder); Docker requires database passwords; demo data and demo logins are off unless asked for |
+| Browser | nginx sends Content-Security-Policy (scripts only from this origin), HSTS, `X-Frame-Options: DENY`, `nosniff`, Referrer- and Permissions-Policy |
+| Authorisation | Role rules per URL plus ownership checks in services; admin self-registration is rejected |
+| Uploads | Type and magic-number checks, 5 MB limit, random names; stored on disk or in S3-compatible storage |
+| Dependencies | `npm audit` in CI; Dependabot opens weekly update PRs for Maven, npm, Docker and Actions |
+
 ## Automation (what runs by itself)
 
 | Trigger | Automatic action |
@@ -144,6 +162,9 @@ writes the audit trail and publishes a domain event.
 | Review submitted | Technician rating recomputed from all reviews |
 | Every hour (scheduled job) | Expired quotations closed; requests with no live quotation reopened for quotes |
 | Daily 09:00 (scheduled job) | Requests waiting more than 24 h without a quotation re-broadcast to a wider set of technicians |
+| Daily 03:30 (scheduled job) | Expired password-reset links purged |
+| Any notification | Also sent by email when SMTP is configured |
+| Several API instances | Each scheduled job takes a database lease first, so only one instance runs it per tick |
 | Every push / PR (GitHub Actions) | Backend tests, frontend typecheck/tests/build, end-to-end smoke test on MySQL 8, Docker image builds |
 
 ## Architecture
@@ -174,11 +195,11 @@ Three tiers, as in the proposal: React frontend → Spring Boot REST API → MyS
 
 Interactive documentation: **http://localhost:8080/swagger-ui.html** (OpenAPI 3 at `/v3/api-docs`).
 Postman collection: [docs/RepairLoop.postman_collection.json](docs/RepairLoop.postman_collection.json). It
-contains 39 requests in 8 folders, and the login requests store tokens automatically.
+contains 44 requests in 8 folders, and the login requests store tokens automatically.
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me` |
+| Auth | `POST /api/auth/register · login · forgot-password · reset-password · change-password · logout-all`, `GET /api/auth/me · config` |
 | Catalogue | `GET /api/catalog/device-categories · brands · models · symptoms`, `POST /api/diagnosis/preview` |
 | Parts | `GET /api/parts/compatible`, `GET /api/parts/search`, `POST /api/parts/compare` |
 | Devices | `GET/POST/DELETE /api/devices` |
@@ -193,13 +214,15 @@ Errors use RFC 9457 *problem details*, with per-field validation messages.
 
 ```bash
 make test        # backend unit + integration tests, frontend typecheck + unit tests + build
-make smoke       # 19-step end-to-end API check against a running backend
+make smoke       # 23-step end-to-end API check against a running backend
 ```
 * **Unit tests** cover all four engines and the state machine: ranking order, Bayesian rating, cost normalisation,
   haversine, spec matching, negation handling, repair/replace thresholds, and illegal transitions.
 * **Integration tests** (`RepairFlowIntegrationTest`) drive the real HTTP layer, security, Flyway schema and seeded
   catalogue through the complete lifecycle. They also cover the security rules, validation errors and admin rule
   management.
+* **Account-security tests** (`AccountSecurityIntegrationTest`, `RateLimiterTest`) cover token revocation, lockout,
+  the password-reset and change flows, rate limiting and the job lease.
 * **End-to-end smoke test** (`scripts/smoke-test.sh`) runs in CI against a real MySQL 8 service.
 
 ## Project structure
@@ -233,12 +256,20 @@ docker-compose.yml            MySQL + API + web
 | Variable | Default | Purpose |
 |---|---|---|
 | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | local MySQL `repairloop` | Database connection |
-| `JWT_SECRET` | dev-only value | HMAC key for tokens. **Set a 32+ character secret in production** |
+| `JWT_SECRET` | **required** | HMAC key for tokens, 32+ characters (`openssl rand -base64 48`) |
 | `JWT_EXPIRATION_MINUTES` | 480 | Token lifetime |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `admin@repairloop.dev` / `Admin@123` | Bootstrap administrator |
-| `SEED_DEMO_DATA` | `true` | Load demo users and repairs into an empty database |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `admin@repairloop.dev` / generated | Bootstrap administrator; an empty password is generated and logged once |
+| `SEED_DEMO_DATA` | `false` (`true` in local dev) | Load demo users and repairs into an empty database and show demo logins |
+| `PUBLIC_URL` | `http://localhost:5173` | Address of the web app, used in email links |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM` | empty (email off) | Email for password resets and notifications. In local dev, emails are printed to the log instead |
+| `EMAIL_NOTIFICATIONS` | `true` | Also email in-app notifications when SMTP is set |
+| `UPLOAD_STORAGE` | `local` | `local` (disk / Docker volume) or `s3` |
+| `UPLOAD_DIR` | `./uploads` | Folder for `local` storage |
+| `S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | – | For `s3` storage: AWS S3, or Cloudflare R2 / MinIO via `S3_ENDPOINT` |
 | `CORS_ORIGINS` | `http://localhost:*` | Allowed browser origins (patterns) |
-| `UPLOAD_DIR` | `./uploads` | Where damage photos are stored |
+| `FORWARD_HEADERS_STRATEGY` | `native` | Trust `X-Forwarded-For` from a private-network proxy, so rate limits see real client IPs |
+| `API_DOCS_ENABLED` | `true` | Set `false` to hide Swagger / OpenAPI in production |
+| `VITE_MAP_TILE_URL`, `VITE_MAP_ATTRIBUTION` | OpenStreetMap | Frontend build args: map tiles from a commercial provider for production traffic |
 
 Ranking weights, quotation validity and job schedules are under `app.*` in `backend/src/main/resources/application.yml`.
 
@@ -261,6 +292,22 @@ JavaScript frontend). It moves to the proposal's stack (MySQL, React + TypeScrip
 | **Member 1 – Frontend** | React + TypeScript UI, dashboards, forms, parts finder, tracking pages, API integration | `frontend/` |
 | **Member 2 – Backend** | Spring Boot, REST APIs, JWT security, repair/quotation management, recommendation service, tracking APIs | `backend/.../web`, `security`, `service` |
 | **Member 3 – Database & core logic** | MySQL schema, compatibility data, matching logic, repair-vs-replace, testing & docs | `db/migration`, `seed/catalog.json`, `service/engine`, `src/test`, `docs/` |
+
+## Before a public launch
+
+The code-level launch blockers are handled (see [Security](#security)). What remains needs accounts, money or
+decisions outside the code:
+
+* **Hosting:** a server or cloud service, a domain, and HTTPS (for example a load balancer or Caddy in front of
+  the frontend container); managed MySQL with automated backups; log collection, uptime monitoring and alerts.
+* **Services:** an SMTP provider (for example Amazon SES, Brevo or Postmark), an S3 / R2 bucket, and a map tile
+  provider.
+* **Data:** a real parts catalogue and prices from suppliers; the bundled catalogue is sample data.
+* **Product:** email verification at sign-up, online payments, technician KYC, and live updates instead of refresh.
+* **Testing:** browser end-to-end tests, a load test, a security review or penetration test, and an accessibility audit.
+* **Legal:** privacy policy and terms; DPDP Act 2023 compliance (consent, data deletion, retention).
+* **Scale-out:** the per-IP rate limit is kept in memory on each API instance; behind several instances, use the
+  nginx limit or a shared store such as Redis. Account lockout is already stored in the database.
 
 ## Future scope
 * AI-based damage detection from uploaded images, using the diagnosis engine's categories as labels

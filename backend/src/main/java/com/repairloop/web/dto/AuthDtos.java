@@ -45,4 +45,24 @@ public final class AuthDtos {
 
     public record AuthResponse(String token, long expiresInSeconds, UserDto user) {
     }
+
+    public record ForgotPasswordRequest(@NotBlank @Email String email) {
+    }
+
+    public record ResetPasswordRequest(
+            @NotBlank @Size(max = 200) String token,
+            @NotBlank @Size(min = 8, max = 72, message = "must be 8-72 characters") String newPassword) {
+    }
+
+    public record ChangePasswordRequest(
+            @NotBlank String currentPassword,
+            @NotBlank @Size(min = 8, max = 72, message = "must be 8-72 characters") String newPassword) {
+    }
+
+    public record MessageResponse(String message) {
+    }
+
+    /** Public client configuration. */
+    public record ClientConfig(boolean demoMode, boolean emailEnabled) {
+    }
 }
