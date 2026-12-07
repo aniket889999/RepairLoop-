@@ -21,7 +21,7 @@
         <java.version>21</java.version>
         <jjwt.version>0.12.6</jjwt.version>
         <springdoc.version>3.2.1</springdoc.version>
-        <awssdk.version>2.46.7</awssdk.version>
+        <awssdk.version>2.59.16</awssdk.version>
     </properties>
 
     <dependencyManagement>
