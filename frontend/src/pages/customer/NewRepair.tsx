@@ -54,6 +54,15 @@ export function NewRepair() {
 
   const review = (e: FormEvent) => {
     e.preventDefault();
+    setError(undefined);
+    if (!selected.length && description.trim().length < 15) {
+      setError('Select at least one symptom or describe the problem in a sentence, so we can estimate the cost.');
+      return;
+    }
+    if (!estimate) {
+      setError('The estimate is still being calculated. Try again in a moment.');
+      return;
+    }
     setReviewing(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
