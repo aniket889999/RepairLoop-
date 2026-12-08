@@ -302,3 +302,6 @@ a.user-chip { color: inherit; text-decoration: none; }
   .nav { order: 3; width: 100%; overflow-x: auto; flex-wrap: nowrap; }
   .nav a { white-space: nowrap; }
 }
+
+/* Visible to screen readers only */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
