@@ -216,6 +216,42 @@ class RepairFlowIntegrationTest {
     }
 
     @Test
+    void rejectedQuotationReleasesTechnicianAndReturnsToStageOne() throws Exception {
+        String customer = register("Reject Customer", "reject-customer@test.dev", "CUSTOMER", null);
+        String tech = register("Reject Tech", "reject-tech@test.dev", "TECHNICIAN", """
+                "businessName":"Pricey Repairs","labourRate":900,"skills":["KEYBOARD"],"deviceCategories":["LAPTOP"]""");
+        Number model = modelId("Lenovo", "IdeaPad Slim 5 14IAH8");
+        Number deviceId = JsonPath.read(json(auth(post("/api/devices"), customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"deviceModelId\":" + model + "}")), "$.id");
+        Number repairId = JsonPath.read(json(auth(post("/api/repairs"), customer).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"deviceId":%s,"title":"Keys stuck","description":"Several keys stuck",
+                         "symptoms":["KEYS_NOT_WORKING"]}""".formatted(deviceId))), "$.summary.id");
+        Number techId = JsonPath.read(json(auth(get("/api/technician/me"), tech)), "$.id");
+        String base = "/api/repairs/" + repairId;
+
+        mvc.perform(auth(post(base + "/assign"), customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"technicianId\":" + techId + "}")).andExpect(status().isOk());
+        mvc.perform(auth(post(base + "/inspect"), tech)).andExpect(status().isOk());
+        mvc.perform(auth(post(base + "/quotation"), tech).contentType(MediaType.APPLICATION_JSON).content("""
+                {"inspectionFindings":"Keyboard needs replacing","labourCost":5000,"estimatedDays":3,"warrantyDays":30}"""))
+                .andExpect(status().isCreated());
+
+        // Only the customer may answer the quotation
+        mvc.perform(auth(post(base + "/quotation/reject"), tech)).andExpect(status().isForbidden());
+        mvc.perform(auth(post(base + "/quotation/reject"), customer).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"note\":\"Too expensive\"}"))
+                .andExpect(jsonPath("$.summary.status").value("SUBMITTED"))
+                .andExpect(jsonPath("$.summary.technicianId").doesNotExist())
+                .andExpect(jsonPath("$.quotations[0].status").value("REJECTED"))
+                .andExpect(jsonPath("$.assignments[0].status").value("RELEASED"));
+
+        // The released technician cannot be assigned to this request again
+        mvc.perform(auth(post(base + "/assign"), customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"technicianId\":" + techId + "}")).andExpect(status().isConflict());
+    }
+
+    @Test
     void partsFinderReturnsOnlyCompatiblePartsWithFilters() throws Exception {
         Number loq = modelId("Lenovo", "LOQ 15IRH8");
         String all = json(get("/api/parts/finder").param("deviceModelId", loq.toString()));
