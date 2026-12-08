@@ -13,8 +13,9 @@ import com.repairloop.service.AnalysisService;
 import com.repairloop.service.PartService;
 import com.repairloop.service.RepairService;
 import com.repairloop.web.dto.PartDtos.CompatiblePartDto;
-import com.repairloop.web.dto.RepairDtos.EstimateCreate;
+import com.repairloop.web.dto.RepairDtos.AssignRequest;
 import com.repairloop.web.dto.RepairDtos.EstimateDto;
+import com.repairloop.web.dto.RepairDtos.QuotationCreate;
 import com.repairloop.web.dto.RepairDtos.NoteRequest;
 import com.repairloop.web.dto.RepairDtos.RepairCreate;
 import com.repairloop.web.dto.RepairDtos.RepairDetailDto;
@@ -24,12 +25,13 @@ import com.repairloop.web.dto.RepairDtos.ReviewCreate;
 import com.repairloop.web.dto.TechnicianDtos.RecommendationDto;
 import com.repairloop.web.dto.TechnicianDtos.ReviewDto;
 
+import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/api/repairs")
-@Tag(name = "Repair requests, quotations & tracking")
+@Tag(name = "Repair requests & six-stage tracking")
 public class RepairController {
 
     private final RepairService repairs;
@@ -91,10 +93,62 @@ public class RepairController {
         return repairs.cancel(CurrentUser.get(), id, note == null ? null : note.note());
     }
 
-    @PostMapping("/{id}/estimates/{estimateId}/accept")
+    // ----- stage 2: technician assigned -----
+
+    @PostMapping("/{id}/assign")
+    @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN')")
+    @Operation(summary = "Assign a technician (usually one of the ranked recommendations)")
+    public RepairDetailDto assign(@PathVariable Long id, @Valid @RequestBody AssignRequest in) {
+        return repairs.assign(CurrentUser.get(), id, in);
+    }
+
+    @PostMapping("/{id}/decline")
+    @PreAuthorize("hasRole('TECHNICIAN')")
+    @Operation(summary = "Assigned technician declines the job; the request waits for another technician")
+    public RepairDetailDto decline(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
+        return repairs.decline(CurrentUser.get(), id, note == null ? null : note.note());
+    }
+
+    // ----- stage 3: device inspection -----
+
+    @PostMapping("/{id}/inspect")
+    @PreAuthorize("hasRole('TECHNICIAN')")
+    public RepairDetailDto inspect(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
+        return repairs.startInspection(CurrentUser.get(), id, note == null ? null : note.note());
+    }
+
+    // ----- stage 4: quotation provided -----
+
+    @PostMapping("/{id}/quotation")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('TECHNICIAN')")
+    @Operation(summary = "Send the final quotation after inspection (parts + labour + additional charges)")
+    public EstimateDto quote(@PathVariable Long id, @Valid @RequestBody QuotationCreate in) {
+        return repairs.submitQuotation(CurrentUser.get(), id, in);
+    }
+
+    // ----- stage 5: repair in progress -----
+
+    @PostMapping("/{id}/quotation/approve")
     @PreAuthorize("hasRole('CUSTOMER')")
-    public RepairDetailDto accept(@PathVariable Long id, @PathVariable Long estimateId) {
-        return repairs.acceptEstimate(CurrentUser.get(), id, estimateId);
+    @Operation(summary = "Approve the quotation, which starts the repair")
+    public RepairDetailDto approve(@PathVariable Long id) {
+        return repairs.approveQuotation(CurrentUser.get(), id);
+    }
+
+    @PostMapping("/{id}/quotation/reject")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @Operation(summary = "Reject the quotation; the technician is released and another can be assigned")
+    public RepairDetailDto reject(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
+        return repairs.rejectQuotation(CurrentUser.get(), id, note == null ? null : note.note());
+    }
+
+    // ----- stage 6: repair completed -----
+
+    @PostMapping("/{id}/complete")
+    @PreAuthorize("hasRole('TECHNICIAN')")
+    public RepairDetailDto complete(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
+        return repairs.complete(CurrentUser.get(), id, note == null ? null : note.note());
     }
 
     @PostMapping("/{id}/review")
@@ -102,24 +156,5 @@ public class RepairController {
     @PreAuthorize("hasRole('CUSTOMER')")
     public ReviewDto review(@PathVariable Long id, @Valid @RequestBody ReviewCreate in) {
         return repairs.review(CurrentUser.get(), id, in);
-    }
-
-    @PostMapping("/{id}/estimates")
-    @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('TECHNICIAN')")
-    public EstimateDto quote(@PathVariable Long id, @Valid @RequestBody EstimateCreate in) {
-        return repairs.submitEstimate(CurrentUser.get(), id, in);
-    }
-
-    @PostMapping("/{id}/start")
-    @PreAuthorize("hasRole('TECHNICIAN')")
-    public RepairDetailDto start(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
-        return repairs.start(CurrentUser.get(), id, note == null ? null : note.note());
-    }
-
-    @PostMapping("/{id}/complete")
-    @PreAuthorize("hasRole('TECHNICIAN')")
-    public RepairDetailDto complete(@PathVariable Long id, @Valid @RequestBody(required = false) NoteRequest note) {
-        return repairs.complete(CurrentUser.get(), id, note == null ? null : note.note());
     }
 }

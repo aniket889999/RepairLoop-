@@ -14,12 +14,13 @@ export function CustomerDashboard() {
   const active = data?.filter((r) => r.status !== 'COMPLETED' && r.status !== 'CANCELLED') ?? [];
   const history = data?.filter((r) => r.status === 'COMPLETED' || r.status === 'CANCELLED') ?? [];
   const spent = history.reduce((s, r) => s + (r.status === 'COMPLETED' ? r.acceptedTotal ?? 0 : 0), 0);
-  const awaiting = active.filter((r) => r.status === 'ESTIMATE_PROVIDED').length;
+  const awaiting = active.filter((r) => r.status === 'QUOTATION_PROVIDED').length;
+  const needTech = active.filter((r) => r.status === 'SUBMITTED').length;
 
   return (
     <div className="stack">
       <div className="page-head row between">
-        <div><h1>Hello, {user?.fullName.split(' ')[0]}</h1><p className="muted">Track your repairs and compare quotations.</p></div>
+        <div><h1>Hello, {user?.fullName.split(' ')[0]}</h1><p className="muted">Track every repair through its six stages.</p></div>
         <Link to="/repairs/new" className="btn btn-primary"><Plus size={16} /> New repair request</Link>
       </div>
       <ErrorBox message={error} />
@@ -27,7 +28,8 @@ export function CustomerDashboard() {
         <>
           <div className="stats">
             <Stat label="Active repairs" value={active.length} />
-            <Stat label="Quotations to review" value={awaiting} hint={awaiting ? 'Compare and accept one' : undefined} />
+            <Stat label="Quotations to approve" value={awaiting} hint={awaiting ? 'Compare with the estimate' : undefined} />
+            <Stat label="Waiting for a technician" value={needTech} hint={needTech ? 'Pick one from the recommendations' : undefined} />
             <Stat label="Completed repairs" value={history.filter((r) => r.status === 'COMPLETED').length} />
             <Stat label="Spent on repairs" value={inr(spent)} />
           </div>
@@ -46,19 +48,19 @@ export function CustomerDashboard() {
 export function RepairTable({ rows, showCustomer = false }: { rows: RepairSummary[]; showCustomer?: boolean }) {
   return (
     <div className="table-wrap">
-      <table>
-        <thead><tr><th>Repair</th><th>Device</th>{showCustomer && <th>Customer</th>}<th>Status</th><th>Quotes</th><th>Technician</th><th>Cost</th><th>Updated</th></tr></thead>
+      <table className="table-responsive">
+        <thead><tr><th>Repair</th><th>Device</th>{showCustomer && <th>Customer</th>}<th>Status</th><th>Technician</th><th>Estimate</th><th>Quotation</th><th>Updated</th></tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.id}>
-              <td><Link to={`/repairs/${r.id}`}>#{r.id} {r.title}</Link></td>
-              <td>{r.deviceName}</td>
-              {showCustomer && <td>{r.customerName}</td>}
-              <td><StatusBadge status={r.status} label={r.statusLabel} /></td>
-              <td>{r.estimateCount}</td>
-              <td>{r.technicianName ?? '—'}</td>
-              <td>{inr(r.acceptedTotal)}</td>
-              <td>{date(r.updatedAt)}</td>
+              <td data-label="Repair"><Link to={`/repairs/${r.id}`}>#{r.id} {r.title}</Link></td>
+              <td data-label="Device">{r.deviceName}</td>
+              {showCustomer && <td data-label="Customer">{r.customerName}</td>}
+              <td data-label="Status"><StatusBadge status={r.status} label={r.statusLabel} /></td>
+              <td data-label="Technician">{r.technicianName ?? '—'}</td>
+              <td data-label="Estimate">{inr(r.estimatedTotal)}</td>
+              <td data-label="Quotation">{r.acceptedTotal != null ? <strong>{inr(r.acceptedTotal)}</strong> : inr(r.quotedTotal)}</td>
+              <td data-label="Updated">{date(r.updatedAt)}</td>
             </tr>
           ))}
         </tbody>

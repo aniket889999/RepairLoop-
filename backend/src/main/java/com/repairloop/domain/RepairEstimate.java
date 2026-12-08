@@ -5,7 +5,10 @@ import java.time.LocalDateTime;
 
 import jakarta.persistence.*;
 
-/** A technician's quotation for a repair request. */
+/**
+ * A technician's quotation (final price after inspecting the device).
+ * total = parts + labour + additional charges.
+ */
 @Entity
 @Table(name = "repair_estimates",
         uniqueConstraints = @UniqueConstraint(name = "uk_estimate_request_tech", columnNames = {"repair_request_id", "technician_id"}))
@@ -29,8 +32,18 @@ public class RepairEstimate extends BaseEntity {
     @Column(name = "parts_cost", nullable = false, precision = 12, scale = 2)
     private BigDecimal partsCost;
 
+    @Column(name = "additional_charges", nullable = false, precision = 12, scale = 2)
+    private BigDecimal additionalCharges = BigDecimal.ZERO;
+
+    @Column(name = "additional_charges_note", length = 300)
+    private String additionalChargesNote;
+
     @Column(name = "total_cost", nullable = false, precision = 12, scale = 2)
     private BigDecimal totalCost;
+
+    /** What the technician found when inspecting the device. */
+    @Column(name = "inspection_findings", length = 1000)
+    private String inspectionFindings;
 
     @Column(name = "estimated_days", nullable = false)
     private int estimatedDays;
@@ -58,6 +71,12 @@ public class RepairEstimate extends BaseEntity {
     public void setLabourCost(BigDecimal labourCost) { this.labourCost = labourCost; }
     public BigDecimal getPartsCost() { return partsCost; }
     public void setPartsCost(BigDecimal partsCost) { this.partsCost = partsCost; }
+    public BigDecimal getAdditionalCharges() { return additionalCharges; }
+    public void setAdditionalCharges(BigDecimal additionalCharges) { this.additionalCharges = additionalCharges; }
+    public String getAdditionalChargesNote() { return additionalChargesNote; }
+    public void setAdditionalChargesNote(String v) { this.additionalChargesNote = v; }
+    public String getInspectionFindings() { return inspectionFindings; }
+    public void setInspectionFindings(String inspectionFindings) { this.inspectionFindings = inspectionFindings; }
     public BigDecimal getTotalCost() { return totalCost; }
     public void setTotalCost(BigDecimal totalCost) { this.totalCost = totalCost; }
     public int getEstimatedDays() { return estimatedDays; }

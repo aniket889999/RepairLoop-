@@ -7,14 +7,17 @@ import java.util.TreeMap;
 import com.repairloop.domain.Compatibility;
 import com.repairloop.domain.Device;
 import com.repairloop.domain.DeviceModel;
+import com.repairloop.domain.DiagnosisResult;
 import com.repairloop.domain.DiagnosisRule;
 import com.repairloop.domain.Notification;
 import com.repairloop.domain.Part;
 import com.repairloop.domain.RepairEstimate;
 import com.repairloop.domain.RepairRequest;
 import com.repairloop.domain.RepairTracking;
+import com.repairloop.domain.RepairCategory;
 import com.repairloop.domain.Review;
 import com.repairloop.domain.Technician;
+import com.repairloop.domain.TechnicianAssignment;
 import com.repairloop.domain.User;
 import com.repairloop.service.engine.DiagnosisEngine;
 import com.repairloop.web.dto.AdminDtos.NotificationDto;
@@ -25,6 +28,7 @@ import com.repairloop.web.dto.CatalogDtos.DiagnosisFindingDto;
 import com.repairloop.web.dto.CatalogDtos.DiagnosisRuleDto;
 import com.repairloop.web.dto.PartDtos.CompatibilityDto;
 import com.repairloop.web.dto.PartDtos.PartDto;
+import com.repairloop.web.dto.RepairDtos.AssignmentDto;
 import com.repairloop.web.dto.RepairDtos.EstimateDto;
 import com.repairloop.web.dto.RepairDtos.RepairSummaryDto;
 import com.repairloop.web.dto.RepairDtos.TrackingDto;
@@ -78,14 +82,23 @@ public final class DtoMapper {
                 r.getCreatedAt());
     }
 
-    public static RepairSummaryDto summary(RepairRequest r, int estimateCount) {
+    /** @param quotedTotal total of the current quotation, if any */
+    public static RepairSummaryDto summary(RepairRequest r, java.math.BigDecimal quotedTotal) {
         Technician t = r.getAssignedTechnician();
         RepairEstimate accepted = r.getAcceptedEstimate();
         return new RepairSummaryDto(r.getId(), r.getTitle(), r.getStatus(), r.getStatus().getLabel(),
                 r.getStatus().getStep(), r.getDevice().getDeviceModel().displayName(),
                 r.getDevice().getDeviceModel().getCategory(), r.getPrimaryCategory(), r.getCustomer().getFullName(),
-                t == null ? null : t.getId(), t == null ? null : t.getBusinessName(),
-                accepted == null ? null : accepted.getTotalCost(), estimateCount, r.getCreatedAt(), r.getUpdatedAt());
+                t == null ? null : t.getId(), t == null ? null : t.getBusinessName(), r.getEstimatedTotalCost(),
+                quotedTotal, accepted == null ? null : accepted.getTotalCost(), r.getCreatedAt(), r.getUpdatedAt());
+    }
+
+    public static AssignmentDto assignment(TechnicianAssignment a) {
+        Technician t = a.getTechnician();
+        return new AssignmentDto(a.getId(), t.getId(), t.getUser().getFullName(), t.getBusinessName(),
+                a.getStatus().name(), a.getMatchScore(), a.getEstimatedCost(),
+                a.getAssignedBy() == null ? "RepairLoop (automatic)" : a.getAssignedBy().getFullName(), a.getNote(),
+                a.getCreatedAt(), a.getEndedAt());
     }
 
     public static TrackingDto tracking(RepairTracking t) {
@@ -99,13 +112,42 @@ public final class DtoMapper {
         return new EstimateDto(e.getId(), e.getRepairRequest().getId(), e.getRepairRequest().getTitle(), t.getId(),
                 t.getUser().getFullName(), t.getBusinessName(), Math.round(t.getAvgRating() * 10) / 10.0,
                 e.getPart() == null ? null : e.getPart().getId(), e.getPart() == null ? null : e.getPart().getName(),
-                e.getLabourCost(), e.getPartsCost(), e.getTotalCost(), e.getEstimatedDays(), e.getWarrantyDays(),
+                e.getLabourCost(), e.getPartsCost(), e.getAdditionalCharges(), e.getAdditionalChargesNote(),
+                e.getTotalCost(), e.getInspectionFindings(), e.getEstimatedDays(), e.getWarrantyDays(),
                 e.getNotes(), e.getStatus(), e.getValidUntil(), e.getCreatedAt());
     }
 
     public static List<DiagnosisFindingDto> findings(List<DiagnosisEngine.Finding> findings) {
-        return findings.stream().map(f -> new DiagnosisFindingDto(f.category(), f.category().getLabel(),
-                f.confidence(), f.category().isPartBased(), f.evidence())).toList();
+        List<DiagnosisFindingDto> out = new java.util.ArrayList<>();
+        for (int i = 0; i < findings.size(); i++) {
+            DiagnosisEngine.Finding f = findings.get(i);
+            out.add(finding(f.category(), f.confidence(), f.evidence(), i + 1));
+        }
+        return out;
+    }
+
+    public static List<DiagnosisFindingDto> storedFindings(List<DiagnosisResult> results) {
+        return results.stream().map(d -> finding(d.getRepairCategory(), d.getConfidence(),
+                List.of(d.getEvidence().split(" \\| ")), d.getRankNo())).toList();
+    }
+
+    static DiagnosisFindingDto finding(RepairCategory c, int confidence, List<String> evidence, int rank) {
+        String level = confidence >= 60 ? "HIGH" : confidence >= 30 ? "MEDIUM" : "LOW";
+        String explanation;
+        if (c == RepairCategory.GENERAL_INSPECTION && evidence.stream().anyMatch(e -> e.startsWith("No rule"))) {
+            explanation = "None of the diagnosis rules matched the symptoms or description, so a general "
+                    + "inspection is suggested.";
+        } else {
+            explanation = (rank == 1 ? "Most likely problem: " : "Possible problem #" + rank + ": ")
+                    + c.getProblem().toLowerCase() + ". It matched " + evidence.size() + " of your inputs and holds "
+                    + confidence + "% of the total rule score.";
+        }
+        List<String> steps = new java.util.ArrayList<>(c.getNextSteps());
+        if (rank == 1 && confidence < 30) {
+            steps.add(0, "Confidence is low: add more symptoms or details, or let a technician inspect the device");
+        }
+        return new DiagnosisFindingDto(c, c.getLabel(), c.getProblem(), confidence, level, c.isPartBased(),
+                explanation, evidence, steps);
     }
 
     public static DiagnosisRuleDto rule(DiagnosisRule r) {

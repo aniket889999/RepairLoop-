@@ -16,6 +16,7 @@ const Analyzer = lazy(() => import('./pages/Analyzer').then((m) => ({ default: m
 const CustomerDashboard = lazy(() => import('./pages/customer/CustomerDashboard').then((m) => ({ default: m.CustomerDashboard })));
 const Devices = lazy(() => import('./pages/customer/Devices').then((m) => ({ default: m.Devices })));
 const NewRepair = lazy(() => import('./pages/customer/NewRepair').then((m) => ({ default: m.NewRepair })));
+const Impact = lazy(() => import('./pages/Impact').then((m) => ({ default: m.Impact })));
 const Home = lazy(() => import('./pages/Home').then((m) => ({ default: m.Home })));
 const Login = lazy(() => import('./pages/Login').then((m) => ({ default: m.Login })));
 const Notifications = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.Notifications })));
@@ -49,6 +50,7 @@ export default function App() {
         <Route path="account" element={<RequireRole><Account /></RequireRole>} />
         <Route path="parts" element={<PartsFinder />} />
         <Route path="analyzer" element={<Analyzer />} />
+        <Route path="impact" element={<Impact />} />
         <Route path="technicians" element={<Technicians />} />
         <Route path="technicians/:id" element={<TechnicianProfile />} />
 

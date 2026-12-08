@@ -40,27 +40,35 @@ expect 201 "device registered"; DEVICE=$(jq -r .id <<<"$BODY")
 call POST /api/diagnosis/preview "" "{\"deviceModelId\":$MODEL,\"symptoms\":[\"CRACKED_SCREEN\"]}"
 expect 200 "diagnosis preview"; [[ $(jq -r '.[0].category' <<<"$BODY") == SCREEN ]] || fail "diagnosis should be SCREEN"
 
+call POST /api/analysis/cost-estimate "" "{\"deviceModelId\":$MODEL,\"symptoms\":[\"CRACKED_SCREEN\"]}"
+expect 200 "cost estimate before submitting: $(jq -r '"\(.total) (parts \(.partsCost) + labour \(.labourCost) + additional \(.additionalCost))"' <<<"$BODY")"
+
 call POST /api/repairs "$CUST" "{\"deviceId\":$DEVICE,\"title\":\"Cracked screen\",\"description\":\"Dropped it, glass shattered\",\"symptoms\":[\"CRACKED_SCREEN\"],\"latitude\":12.92,\"longitude\":77.61}"
 expect 201 "repair submitted"; REPAIR=$(jq -r .summary.id <<<"$BODY")
-[[ $(jq -r .summary.status <<<"$BODY") == DIAGNOSED ]] && green "auto-diagnosed on submit" || fail "expected DIAGNOSED"
+[[ $(jq -r .summary.status <<<"$BODY") == SUBMITTED ]] && green "stage 1: Request Submitted" || fail "expected SUBMITTED"
+[[ $(jq -r '.diagnosis[0].nextSteps | length' <<<"$BODY") -gt 0 ]] && green "diagnosis has explanation and next steps" || fail "no next steps"
 
-call GET "/api/repairs/$REPAIR/compatible-parts" "$CUST"
-expect 200 "compatible parts found"; PART=$(jq -r '.[0].part.id' <<<"$BODY")
-call POST "/api/repairs/$REPAIR/estimates" "$TECH" "{\"labourCost\":1000,\"partId\":$PART,\"estimatedDays\":1,\"warrantyDays\":90}"
-expect 201 "technician quoted"; EST=$(jq -r .id <<<"$BODY")
+call GET "/api/parts/finder?deviceModelId=$MODEL&category=SCREEN&inStockOnly=true&sort=PRICE_ASC"
+expect 200 "parts finder with filters"; PART=$(jq -r '.parts[0].part.id' <<<"$BODY")
 
-call GET "/api/repairs/$REPAIR/recommendations" "$CUST"; expect 200 "technician recommendations"
+call GET "/api/repairs/$REPAIR/recommendations" "$CUST"; expect 200 "technician recommendations with reasons"
+call GET /api/technician/me "$TECH"; expect 200 "technician profile"; TECH_ID=$(jq -r .id <<<"$BODY")
+call POST "/api/repairs/$REPAIR/assign" "$CUST" "{\"technicianId\":$TECH_ID}"
+expect 200 "stage 2: Technician Assigned"
+call POST "/api/repairs/$REPAIR/inspect" "$TECH"; expect 200 "stage 3: Device Inspection"
+call POST "/api/repairs/$REPAIR/quotation" "$TECH" "{\"inspectionFindings\":\"Glass and LCD cracked\",\"partId\":$PART,\"labourCost\":800,\"additionalCharges\":150,\"additionalChargesNote\":\"Adhesive\",\"estimatedDays\":1,\"warrantyDays\":90}"
+expect 201 "stage 4: Quotation Provided"
+call GET "/api/repairs/$REPAIR" "$CUST"; expect 200 "estimate vs quotation: $(jq -r .costComparison.verdict <<<"$BODY")"
 call GET "/api/repairs/$REPAIR/repair-vs-replace" "$CUST"; expect 200 "repair vs replace: $(jq -r .analysis.recommendation <<<"$BODY")"
-
-call POST "/api/repairs/$REPAIR/estimates/$EST/accept" "$CUST"; expect 200 "quotation accepted"
-call POST "/api/repairs/$REPAIR/start" "$TECH"; expect 200 "repair started"
-call POST "/api/repairs/$REPAIR/complete" "$TECH"; expect 200 "repair completed"
+call POST "/api/repairs/$REPAIR/quotation/approve" "$CUST"; expect 200 "stage 5: Repair in Progress"
+call POST "/api/repairs/$REPAIR/complete" "$TECH"; expect 200 "stage 6: Repair Completed"
 call POST "/api/repairs/$REPAIR/review" "$CUST" '{"rating":5,"comment":"Smoke test"}'; expect 201 "review submitted"
 
 call GET "/api/repairs/$REPAIR" "$CUST"; expect 200 "repair detail"
 STEPS=$(jq -r '[.tracking[].toStatus] | join(",")' <<<"$BODY")
-[[ $STEPS == "SUBMITTED,DIAGNOSED,ESTIMATE_PROVIDED,ESTIMATE_APPROVED,IN_PROGRESS,COMPLETED" ]] \
-  && green "full lifecycle tracked" || fail "unexpected tracking: $STEPS"
+[[ $STEPS == "SUBMITTED,TECHNICIAN_ASSIGNED,INSPECTION,QUOTATION_PROVIDED,IN_PROGRESS,COMPLETED" ]] \
+  && green "all six stages tracked" || fail "unexpected tracking: $STEPS"
+call GET /api/impact; expect 200 "impact dashboard: $(jq -r .devicesRepaired <<<"$BODY") devices repaired"
 
 call GET /api/admin/stats "$CUST"; expect 403 "admin API is protected"
 

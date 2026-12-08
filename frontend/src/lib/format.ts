@@ -21,9 +21,9 @@ export const DEVICE_LABELS: Record<DeviceCategory, string> = {
 
 export const LIFECYCLE: { status: RepairStatus; label: string }[] = [
   { status: 'SUBMITTED', label: 'Request Submitted' },
-  { status: 'DIAGNOSED', label: 'Device Diagnosed' },
-  { status: 'ESTIMATE_PROVIDED', label: 'Estimate Provided' },
-  { status: 'ESTIMATE_APPROVED', label: 'Estimate Approved' },
+  { status: 'TECHNICIAN_ASSIGNED', label: 'Technician Assigned' },
+  { status: 'INSPECTION', label: 'Device Inspection' },
+  { status: 'QUOTATION_PROVIDED', label: 'Quotation Provided' },
   { status: 'IN_PROGRESS', label: 'Repair in Progress' },
   { status: 'COMPLETED', label: 'Repair Completed' },
 ];
@@ -32,8 +32,8 @@ export function statusTone(status: RepairStatus) {
   switch (status) {
     case 'COMPLETED': return 'success';
     case 'CANCELLED': return 'muted';
-    case 'IN_PROGRESS': case 'ESTIMATE_APPROVED': return 'info';
-    case 'ESTIMATE_PROVIDED': return 'warning';
+    case 'IN_PROGRESS': case 'TECHNICIAN_ASSIGNED': case 'INSPECTION': return 'info';
+    case 'QUOTATION_PROVIDED': return 'warning';
     default: return 'neutral';
   }
 }

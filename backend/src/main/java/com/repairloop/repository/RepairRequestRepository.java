@@ -37,8 +37,11 @@ public interface RepairRequestRepository extends JpaRepository<RepairRequest, Lo
 
     boolean existsByDeviceIdAndStatusIn(Long deviceId, Collection<RepairStatus> statuses);
 
-    @EntityGraph(attributePaths = {"device", "device.deviceModel", "customer"})
-    List<RepairRequest> findByStatusAndCreatedAtBefore(RepairStatus status, java.time.LocalDateTime before);
+    @EntityGraph(attributePaths = {"device", "device.deviceModel", "customer", "assignedTechnician"})
+    List<RepairRequest> findByStatusAndUpdatedAtBefore(RepairStatus status, java.time.LocalDateTime before);
+
+    @EntityGraph(attributePaths = {"device", "device.deviceModel", "acceptedEstimate"})
+    List<RepairRequest> findByStatusIn(Collection<RepairStatus> statuses);
 
     @Query("select r.status, count(r) from RepairRequest r group by r.status")
     List<Object[]> countGroupedByStatus();

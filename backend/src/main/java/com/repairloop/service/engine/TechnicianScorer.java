@@ -18,9 +18,10 @@ import com.repairloop.domain.RepairCategory;
  * score = 100 * sum(w_i * s_i) / sum(w_i)   over the components that are available
  *
  * rating       Bayesian average  (C*m + n*avg) / (C + n), divided by 5
- * expertise    0.6*skill coverage + 0.2*device category supported + 0.2*min(years,10)/10
- * cost         cheapest candidate cost / this candidate's cost (quote if any, else labour rate)
+ * expertise    0.75*skill coverage of the diagnosed categories + 0.25*device type supported
+ * cost         cheapest candidate's estimated charge / this candidate's estimated charge
  * availability 0 when unavailable, otherwise 1 - activeJobs/maxActiveJobs
+ * experience   0.5*min(years,10)/10 + 0.5*log(1+completed)/log(1+50)   (capped at 1)
  * distance     exp(-km / decayKm); dropped (weights renormalised) when location unknown
  * </pre>
  */
@@ -29,13 +30,16 @@ public final class TechnicianScorer {
     static final double PRIOR_MEAN = 3.5;
     static final double PRIOR_WEIGHT = 5;
 
-    public record Weights(double rating, double expertise, double cost, double availability, double distance,
-                          double distanceDecayKm) {
+    static final int EXPERIENCE_SATURATION_JOBS = 50;
+
+    public record Weights(double rating, double expertise, double cost, double availability, double experience,
+                          double distance, double distanceDecayKm) {
     }
 
     public record Candidate(Long technicianId, double avgRating, int ratingCount, Set<RepairCategory> skills,
-                            Set<DeviceCategory> deviceCategories, int yearsExperience, BigDecimal cost,
-                            boolean available, int activeJobs, int maxActiveJobs, Double latitude, Double longitude) {
+                            Set<DeviceCategory> deviceCategories, int yearsExperience, int completedJobs,
+                            BigDecimal cost, boolean available, int activeJobs, int maxActiveJobs, Double latitude,
+                            Double longitude) {
     }
 
     public record Need(DeviceCategory deviceCategory, Set<RepairCategory> categories, Double latitude,
@@ -88,6 +92,11 @@ public final class TechnicianScorer {
         weighted += weights.availability() * availability;
         weightSum += weights.availability();
 
+        double experience = experienceScore(c);
+        parts.put("experience", round(experience));
+        weighted += weights.experience() * experience;
+        weightSum += weights.experience();
+
         Double km = null;
         if (need.latitude() != null && need.longitude() != null && c.latitude() != null && c.longitude() != null) {
             km = haversineKm(need.latitude(), need.longitude(), c.latitude(), c.longitude());
@@ -116,8 +125,13 @@ public final class TechnicianScorer {
             coverage = (double) hits / required.size();
         }
         double device = need.deviceCategory() != null && c.deviceCategories().contains(need.deviceCategory()) ? 1 : 0;
-        double experience = Math.min(c.yearsExperience(), 10) / 10.0;
-        return 0.6 * coverage + 0.2 * device + 0.2 * experience;
+        return 0.75 * coverage + 0.25 * device;
+    }
+
+    static double experienceScore(Candidate c) {
+        double years = Math.min(c.yearsExperience(), 10) / 10.0;
+        double jobs = Math.min(1, Math.log1p(Math.max(0, c.completedJobs())) / Math.log1p(EXPERIENCE_SATURATION_JOBS));
+        return 0.5 * years + 0.5 * jobs;
     }
 
     static double availabilityScore(Candidate c) {

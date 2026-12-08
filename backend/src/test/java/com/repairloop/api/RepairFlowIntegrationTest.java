@@ -83,13 +83,26 @@ class RepairFlowIntegrationTest {
                         .content("{\"deviceModelId\":" + loq + ",\"symptoms\":[\"KEYS_NOT_WORKING\"]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].category").value("KEYBOARD"));
 
-        // Submit: auto-diagnosed straight away
+        // Cost estimate before submitting (public)
+        String preview = json(post("/api/analysis/cost-estimate").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"deviceModelId\":" + loq + ",\"symptoms\":[\"KEYS_NOT_WORKING\"]}"));
+        assertThat((String) JsonPath.read(preview, "$.repairCategory")).isEqualTo("KEYBOARD");
+        assertThat(((Number) JsonPath.read(preview, "$.total")).doubleValue()).isPositive();
+        List<String> lineCodes = JsonPath.read(preview, "$.lines[*].code");
+        assertThat(lineCodes).contains("PARTS", "LABOUR", "INSPECTION");
+
+        // Stage 1: request submitted with diagnosis and a stored estimate
         String created = json(auth(post("/api/repairs"), customer).contentType(MediaType.APPLICATION_JSON).content("""
                 {"deviceId":%s,"title":"Keyboard broken","description":"Some keys do not respond",
                  "symptoms":["KEYS_NOT_WORKING"],"latitude":12.92,"longitude":77.61}""".formatted(deviceId)));
         Number repairId = JsonPath.read(created, "$.summary.id");
-        assertThat((String) JsonPath.read(created, "$.summary.status")).isEqualTo("DIAGNOSED");
+        assertThat((String) JsonPath.read(created, "$.summary.status")).isEqualTo("SUBMITTED");
         assertThat((String) JsonPath.read(created, "$.summary.primaryCategory")).isEqualTo("KEYBOARD");
+        assertThat((String) JsonPath.read(created, "$.diagnosis[0].explanation")).isNotBlank();
+        List<String> nextSteps = JsonPath.read(created, "$.diagnosis[0].nextSteps");
+        assertThat(nextSteps).isNotEmpty();
+        double estimatedTotal = ((Number) JsonPath.read(created, "$.costEstimate.total")).doubleValue();
+        assertThat(estimatedTotal).isPositive();
 
         // Second open request for the same device is rejected
         mvc.perform(auth(post("/api/repairs"), customer).contentType(MediaType.APPLICATION_JSON).content("""
@@ -111,35 +124,65 @@ class RepairFlowIntegrationTest {
         assertThat(types).contains("VERIFIED", "SPEC_MATCH");
         Number oemKeyboard = JsonPath.read(partsJson, "$[0].part.id");
 
-        // Technician sees the job and quotes
-        mvc.perform(auth(get("/api/technician/jobs/open"), tech)).andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].repair.id", hasItem(repairId.intValue())));
-        String est = json(auth(post("/api/repairs/" + repairId + "/estimates"), tech)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"labourCost\":800,\"partId\":" + oemKeyboard + ",\"estimatedDays\":2,\"warrantyDays\":90}"));
-        Number estimateId = JsonPath.read(est, "$.id");
-        assertThat(((Number) JsonPath.read(est, "$.totalCost")).doubleValue()).isEqualTo(4200.0);
-        json(auth(post("/api/repairs/" + repairId + "/estimates"), rival).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"labourCost\":5000,\"estimatedDays\":3,\"warrantyDays\":30}"));
+        // Module 4: recommendations with reasons and per-technician cost
+        String recs = json(auth(get("/api/repairs/" + repairId + "/recommendations"), customer));
+        assertThat((String) JsonPath.read(recs, "$[0].technician.businessName")).isEqualTo("Flow Fixers");
+        List<String> reasons = JsonPath.read(recs, "$[0].reasons");
+        assertThat(reasons).isNotEmpty();
+        assertThat(((Number) JsonPath.read(recs, "$[0].estimatedCost")).doubleValue()).isPositive();
+        Number techId = JsonPath.read(json(auth(get("/api/technician/me"), tech)), "$.id");
+        Number rivalId = JsonPath.read(json(auth(get("/api/technician/me"), rival)), "$.id");
 
-        // Module 4: recommendations and Module 6: repair vs replace
-        mvc.perform(auth(get("/api/repairs/" + repairId + "/recommendations"), customer))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].technician.businessName").value("Flow Fixers"))
-                .andExpect(jsonPath("$[0].quoted").value(true));
+        // Technician cannot act before being assigned; only customer/admin can assign
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/inspect"), tech)).andExpect(status().isForbidden());
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/assign"), tech).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"technicianId\":" + techId + "}")).andExpect(status().isForbidden());
+
+        // Stage 2: rival is assigned and declines, then the top technician is assigned
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/assign"), customer).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"technicianId\":" + rivalId + "}"))
+                .andExpect(jsonPath("$.summary.status").value("TECHNICIAN_ASSIGNED"));
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/decline"), rival))
+                .andExpect(jsonPath("$.summary.status").value("SUBMITTED"));
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/assign"), customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"technicianId\":" + rivalId + "}")).andExpect(status().isConflict());
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/assign"), customer).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"technicianId\":" + techId + "}"))
+                .andExpect(jsonPath("$.summary.status").value("TECHNICIAN_ASSIGNED"))
+                .andExpect(jsonPath("$.summary.technicianName").exists());
+        mvc.perform(auth(get("/api/technician/jobs/assigned"), tech)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(repairId.intValue())));
+
+        // Quotation is only possible after inspection
+        String quotation = "{\"inspectionFindings\":\"Membrane damaged by liquid\",\"partId\":" + oemKeyboard
+                + ",\"labourCost\":800,\"additionalCharges\":200,\"additionalChargesNote\":\"Cleaning\","
+                + "\"estimatedDays\":2,\"warrantyDays\":90}";
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/quotation"), tech).contentType(MediaType.APPLICATION_JSON)
+                .content(quotation)).andExpect(status().isConflict());
+
+        // Stage 3 and 4: inspection then quotation
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/inspect"), tech))
+                .andExpect(jsonPath("$.summary.status").value("INSPECTION"));
+        String est = json(auth(post("/api/repairs/" + repairId + "/quotation"), tech)
+                .contentType(MediaType.APPLICATION_JSON).content(quotation));
+        assertThat(((Number) JsonPath.read(est, "$.totalCost")).doubleValue()).isEqualTo(4400.0);
+
+        // Estimate vs quotation comparison and Module 6: repair vs replace
+        String quoted = json(auth(get("/api/repairs/" + repairId), customer));
+        assertThat((String) JsonPath.read(quoted, "$.summary.status")).isEqualTo("QUOTATION_PROVIDED");
+        assertThat((String) JsonPath.read(quoted, "$.costComparison.verdict")).isIn("IN_LINE", "ABOVE_ESTIMATE", "BELOW_ESTIMATE");
+        assertThat(((Number) JsonPath.read(quoted, "$.costComparison.quoted")).doubleValue()).isEqualTo(4400.0);
+        List<String> actions = JsonPath.read(quoted, "$.allowedActions");
+        assertThat(actions).contains("APPROVE_QUOTATION", "REJECT_QUOTATION");
         mvc.perform(auth(get("/api/repairs/" + repairId + "/repair-vs-replace"), customer))
                 .andExpect(jsonPath("$.analysis.recommendation").value("REPAIR"))
-                .andExpect(jsonPath("$.analysis.repairCost").value(4200.0));
+                .andExpect(jsonPath("$.analysis.repairCost").value(4400.0));
 
-        // Technician cannot start before approval
-        mvc.perform(auth(post("/api/repairs/" + repairId + "/start"), tech)).andExpect(status().isForbidden());
-
-        // Accept, start, complete
-        mvc.perform(auth(post("/api/repairs/" + repairId + "/estimates/" + estimateId + "/accept"), customer))
-                .andExpect(jsonPath("$.summary.status").value("ESTIMATE_APPROVED"))
-                .andExpect(jsonPath("$.estimates[?(@.businessName == 'Rival Tech Repairs')].status").value("REJECTED"));
+        // Stage 5 and 6: approve starts the repair, then complete
         mvc.perform(auth(post("/api/repairs/" + repairId + "/complete"), tech)).andExpect(status().isConflict());
-        mvc.perform(auth(post("/api/repairs/" + repairId + "/start"), tech))
-                .andExpect(jsonPath("$.summary.status").value("IN_PROGRESS"));
+        mvc.perform(auth(post("/api/repairs/" + repairId + "/quotation/approve"), customer))
+                .andExpect(jsonPath("$.summary.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.summary.acceptedTotal").value(4400.0));
         mvc.perform(auth(post("/api/repairs/" + repairId + "/complete"), tech))
                 .andExpect(jsonPath("$.summary.status").value("COMPLETED"));
 
@@ -151,18 +194,51 @@ class RepairFlowIntegrationTest {
         mvc.perform(auth(get("/api/technician/me"), tech))
                 .andExpect(jsonPath("$.avgRating").value(5.0)).andExpect(jsonPath("$.completedJobs").value(1));
 
-        // Module 5: the complete tracking history
+        // Module 5: the complete tracking history comes from real status changes
         String detail = json(auth(get("/api/repairs/" + repairId), customer));
         List<String> steps = JsonPath.read(detail, "$.tracking[*].toStatus");
-        assertThat(steps).containsExactly("SUBMITTED", "DIAGNOSED", "ESTIMATE_PROVIDED", "ESTIMATE_APPROVED",
-                "IN_PROGRESS", "COMPLETED");
+        assertThat(steps).containsExactly("SUBMITTED", "TECHNICIAN_ASSIGNED", "SUBMITTED", "TECHNICIAN_ASSIGNED",
+                "INSPECTION", "QUOTATION_PROVIDED", "IN_PROGRESS", "COMPLETED");
+        List<String> assignmentStatuses = JsonPath.read(detail, "$.assignments[*].status");
+        assertThat(assignmentStatuses).containsExactlyInAnyOrder("DECLINED", "COMPLETED");
 
         // Notifications were generated automatically
         mvc.perform(auth(get("/api/notifications/unread-count"), customer))
                 .andExpect(jsonPath("$.count").value(org.hamcrest.Matchers.greaterThan(4)));
 
-        // Expiry job is a no-op here (estimate already decided)
-        assertThat(jobs.expireEstimates()).isZero();
+        // Impact dashboard counts the completed repair
+        mvc.perform(get("/api/impact")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.devicesRepaired").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.assumptions").isNotEmpty());
+
+        // Reminder job runs without error
+        assertThat(jobs.sendReminders()).isGreaterThanOrEqualTo(0);
+    }
+
+    @Test
+    void partsFinderReturnsOnlyCompatiblePartsWithFilters() throws Exception {
+        Number loq = modelId("Lenovo", "LOQ 15IRH8");
+        String all = json(get("/api/parts/finder").param("deviceModelId", loq.toString()));
+        int total = JsonPath.read(all, "$.totalCompatible");
+        assertThat(total).isPositive();
+        List<String> availability = JsonPath.read(all, "$.parts[*].availability");
+        assertThat(availability).allMatch(a -> List.of("IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK").contains(a));
+        List<String> statTypes = JsonPath.read(all, "$.priceComparison[*].category");
+        assertThat(statTypes).contains("KEYBOARD");
+
+        String cheap = json(get("/api/parts/finder").param("deviceModelId", loq.toString())
+                .param("category", "KEYBOARD").param("inStockOnly", "true").param("maxPrice", "100000")
+                .param("sort", "PRICE_ASC"));
+        List<Number> prices = JsonPath.read(cheap, "$.parts[*].part.price");
+        assertThat(prices).isNotEmpty();
+        for (int i = 1; i < prices.size(); i++) {
+            assertThat(prices.get(i).doubleValue()).isGreaterThanOrEqualTo(prices.get(i - 1).doubleValue());
+        }
+        List<String> cats = JsonPath.read(cheap, "$.parts[*].part.category");
+        assertThat(cats).containsOnly("KEYBOARD");
+
+        String none = json(get("/api/parts/finder").param("deviceModelId", loq.toString()).param("maxPrice", "1"));
+        assertThat((List<?>) JsonPath.read(none, "$.parts")).isEmpty();
     }
 
     @Test

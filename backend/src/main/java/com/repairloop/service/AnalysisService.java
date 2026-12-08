@@ -2,8 +2,6 @@ package com.repairloop.service;
 
 import java.math.BigDecimal;
 import java.time.Year;
-import java.util.Comparator;
-import java.util.List;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,13 +48,16 @@ public class AnalysisService {
         String source;
         if (r.getAcceptedEstimate() != null) {
             cost = r.getAcceptedEstimate().getTotalCost();
-            source = "Accepted quotation";
+            source = "Approved quotation";
         } else {
-            List<RepairEstimate> pending = estimates.findByRepairRequestIdOrderByTotalCostAsc(repairId).stream()
-                    .filter(e -> e.getStatus() == EstimateStatus.PENDING).toList();
-            if (!pending.isEmpty()) {
-                cost = pending.stream().map(RepairEstimate::getTotalCost).min(Comparator.naturalOrder()).orElseThrow();
-                source = "Lowest of " + pending.size() + " pending quotation(s)";
+            RepairEstimate pending = estimates.findByRepairRequestIdOrderByCreatedAtAsc(repairId).stream()
+                    .filter(e -> e.getStatus() == EstimateStatus.PENDING).reduce((a, b) -> b).orElse(null);
+            if (pending != null) {
+                cost = pending.getTotalCost();
+                source = "Quotation from " + pending.getTechnician().getBusinessName();
+            } else if (r.getEstimatedTotalCost() != null) {
+                cost = r.getEstimatedTotalCost();
+                source = "Platform cost estimate (parts + labour + additional charges)";
             } else {
                 BigDecimal part = r.getPrimaryCategory() != null && r.getPrimaryCategory().isPartBased()
                         ? parts.cheapestCompatiblePrice(model.getId(), r.getPrimaryCategory()).orElse(BigDecimal.ZERO)

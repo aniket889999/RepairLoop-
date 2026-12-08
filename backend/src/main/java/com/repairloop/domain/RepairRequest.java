@@ -1,5 +1,6 @@
 package com.repairloop.domain;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -63,6 +64,24 @@ public class RepairRequest extends BaseEntity {
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
+    // ----- platform cost estimate, calculated before the customer confirms -----
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "estimated_part_id")
+    private Part estimatedPart;
+
+    @Column(name = "estimated_parts_cost", precision = 12, scale = 2)
+    private BigDecimal estimatedPartsCost;
+
+    @Column(name = "estimated_labour_cost", precision = 12, scale = 2)
+    private BigDecimal estimatedLabourCost;
+
+    @Column(name = "estimated_additional_cost", precision = 12, scale = 2)
+    private BigDecimal estimatedAdditionalCost;
+
+    @Column(name = "estimated_total_cost", precision = 12, scale = 2)
+    private BigDecimal estimatedTotalCost;
+
     public User getCustomer() { return customer; }
     public void setCustomer(User customer) { this.customer = customer; }
     public Device getDevice() { return device; }
@@ -91,4 +110,14 @@ public class RepairRequest extends BaseEntity {
     public void setImages(List<String> images) { this.images = images; }
     public LocalDateTime getCompletedAt() { return completedAt; }
     public void setCompletedAt(LocalDateTime completedAt) { this.completedAt = completedAt; }
+    public Part getEstimatedPart() { return estimatedPart; }
+    public void setEstimatedPart(Part estimatedPart) { this.estimatedPart = estimatedPart; }
+    public BigDecimal getEstimatedPartsCost() { return estimatedPartsCost; }
+    public void setEstimatedPartsCost(BigDecimal v) { this.estimatedPartsCost = v; }
+    public BigDecimal getEstimatedLabourCost() { return estimatedLabourCost; }
+    public void setEstimatedLabourCost(BigDecimal v) { this.estimatedLabourCost = v; }
+    public BigDecimal getEstimatedAdditionalCost() { return estimatedAdditionalCost; }
+    public void setEstimatedAdditionalCost(BigDecimal v) { this.estimatedAdditionalCost = v; }
+    public BigDecimal getEstimatedTotalCost() { return estimatedTotalCost; }
+    public void setEstimatedTotalCost(BigDecimal v) { this.estimatedTotalCost = v; }
 }

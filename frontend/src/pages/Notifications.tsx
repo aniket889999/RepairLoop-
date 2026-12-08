@@ -4,11 +4,16 @@ import type { Notification } from '../api/types';
 import { useApi } from '../api/useApi';
 import { Card, Empty, ErrorBox, Spinner } from '../components/ui';
 import { dateTime } from '../lib/format';
+import { useAppDispatch } from '../store';
+import { markedRead } from '../store/notificationsSlice';
 
 export function Notifications() {
   const { data, loading, error, reload } = useApi(() => get<Notification[]>('/api/notifications'));
-  const readAll = async () => { await post('/api/notifications/read-all'); await reload(); };
-  const open = (n: Notification) => { if (!n.read) void post(`/api/notifications/${n.id}/read`); };
+  const dispatch = useAppDispatch();
+  const readAll = async () => { await post('/api/notifications/read-all'); dispatch(markedRead(undefined)); await reload(); };
+  const open = (n: Notification) => {
+    if (!n.read) { void post(`/api/notifications/${n.id}/read`); dispatch(markedRead(1)); }
+  };
   return (
     <Card title="Notifications" actions={<button className="btn btn-secondary btn-sm" onClick={readAll}>Mark all as read</button>}>
       <ErrorBox message={error} />

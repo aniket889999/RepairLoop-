@@ -1,70 +1,52 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { get, post, setUnauthorizedHandler, tokenStore } from '../api/client';
-import type { AuthResponse, Role, User } from '../api/types';
+import { useCallback, useEffect, type ReactNode } from 'react';
+import { setUnauthorizedHandler, tokenStore } from '../api/client';
+import type { Role, User } from '../api/types';
+import { useAppDispatch, useAppSelector } from '../store';
+import * as authActions from '../store/authSlice';
+import { resetNotifications } from '../store/notificationsSlice';
 
-interface AuthState {
-  user: User | null;
-  ready: boolean;
-  login: (email: string, password: string) => Promise<User>;
-  register: (payload: Record<string, unknown>) => Promise<User>;
-  logout: () => void;
-  logoutEverywhere: () => Promise<void>;
-  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
-  hasRole: (...roles: Role[]) => boolean;
+/**
+ * Restores the session once on start-up and wires 401 responses to the Redux store.
+ * Auth state itself lives in the Redux `auth` slice.
+ */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const dispatch = useAppDispatch();
+  useEffect(() => {
+    setUnauthorizedHandler(() => dispatch(authActions.loggedOut()));
+    void dispatch(authActions.restoreSession());
+  }, [dispatch]);
+  return <>{children}</>;
 }
 
-const AuthContext = createContext<AuthState | null>(null);
-
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
-  const [ready, setReady] = useState(false);
+/** Custom hook over the Redux auth slice; pages use this instead of touching the store directly. */
+export function useAuth() {
+  const dispatch = useAppDispatch();
+  const user = useAppSelector((s) => s.auth.user);
+  const ready = useAppSelector((s) => s.auth.ready);
 
   const logout = useCallback(() => {
     tokenStore.clear();
-    setUser(null);
-  }, []);
+    dispatch(authActions.loggedOut());
+    dispatch(resetNotifications());
+  }, [dispatch]);
 
-  useEffect(() => {
-    setUnauthorizedHandler(() => setUser(null));
-    if (!tokenStore.get()) {
-      setReady(true);
-      return;
-    }
-    get<User>('/api/auth/me')
-      .then(setUser)
-      .catch(() => tokenStore.clear())
-      .finally(() => setReady(true));
-  }, []);
-
-  const accept = (r: AuthResponse) => {
-    tokenStore.set(r.token);
-    setUser(r.user);
-    return r.user;
-  };
-
-  const value = useMemo<AuthState>(() => ({
+  return {
     user,
     ready,
-    login: async (email, password) => accept(await post<AuthResponse>('/api/auth/login', { email, password })),
-    register: async (payload) => accept(await post<AuthResponse>('/api/auth/register', payload)),
+    login: (email: string, password: string): Promise<User> =>
+      dispatch(authActions.login({ email, password })).unwrap(),
+    register: (payload: Record<string, unknown>): Promise<User> =>
+      dispatch(authActions.register(payload)).unwrap(),
     logout,
     logoutEverywhere: async () => {
-      await post<void>('/api/auth/logout-all');
-      logout();
+      await dispatch(authActions.logoutEverywhere()).unwrap();
+      dispatch(resetNotifications());
     },
-    changePassword: async (currentPassword, newPassword) => {
-      accept(await post<AuthResponse>('/api/auth/change-password', { currentPassword, newPassword }));
+    changePassword: async (currentPassword: string, newPassword: string) => {
+      await dispatch(authActions.changePassword({ currentPassword, newPassword })).unwrap();
     },
-    hasRole: (...roles) => !!user && roles.includes(user.role),
-  }), [user, ready, logout]);
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
-  return ctx;
+    hasRole: (...roles: Role[]) => !!user && roles.includes(user.role),
+  };
 }
 
 export function homeFor(role?: Role) {

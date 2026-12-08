@@ -48,8 +48,14 @@ public final class CatalogDtos {
                                           @Size(max = 2000) String description) {
     }
 
-    public record DiagnosisFindingDto(RepairCategory category, String label, int confidence, boolean partBased,
-                                      List<String> evidence) {
+    /**
+     * One possible problem. {@code explanation} says in a sentence why it was suggested,
+     * {@code evidence} lists the matched symptoms and keywords, and {@code nextSteps}
+     * tells the customer what to do.
+     */
+    public record DiagnosisFindingDto(RepairCategory category, String label, String problem, int confidence,
+                                      String confidenceLevel, boolean partBased, String explanation,
+                                      List<String> evidence, List<String> nextSteps) {
     }
 
     public record DiagnosisRuleDto(Long id, DeviceCategory deviceCategory,

@@ -14,7 +14,7 @@ import com.repairloop.domain.User;
 import com.repairloop.repository.RepairTrackingRepository;
 
 /**
- * Module 5: the single place where a repair's status changes. Enforces the
+ * Repair tracking: the single place where a repair's status changes. Enforces the
  * state machine, writes the tracking entry and publishes an event.
  */
 @Service
@@ -32,8 +32,9 @@ public class RepairLifecycleService {
 
     /** Records the initial SUBMITTED entry for a newly created request. */
     @Transactional
-    public void recordCreated(RepairRequest r, User by) {
-        save(r, null, RepairStatus.SUBMITTED, "Repair request submitted", by);
+    public void recordCreated(RepairRequest r, User by, String note) {
+        save(r, null, RepairStatus.SUBMITTED, note, by);
+        events.publishEvent(new RepairEvents.StatusChanged(r.getId(), null, RepairStatus.SUBMITTED, note));
     }
 
     /**
@@ -56,7 +57,7 @@ public class RepairLifecycleService {
         t.setRepairRequest(r);
         t.setFromStatus(from);
         t.setToStatus(to);
-        t.setNote(note);
+        t.setNote(note != null && note.length() > 500 ? note.substring(0, 497) + "..." : note);
         t.setChangedBy(by);
         tracking.save(t);
     }

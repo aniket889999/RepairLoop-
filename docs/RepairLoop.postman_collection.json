@@ -26,7 +26,15 @@
       "value": "1"
     },
     {
-      "key": "estimateId",
+      "key": "deviceId",
+      "value": ""
+    },
+    {
+      "key": "techId",
+      "value": ""
+    },
+    {
+      "key": "partId",
       "value": ""
     }
   ],
@@ -77,7 +85,7 @@
           ]
         },
         {
-          "name": "Login as technician",
+          "name": "Login as technician (MobileMedic)",
           "request": {
             "method": "POST",
             "header": [
@@ -102,7 +110,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"ravi@repairloop.dev\",\n  \"password\": \"Tech@1234\"\n}"
+              "raw": "{\n  \"email\": \"priya@repairloop.dev\",\n  \"password\": \"Tech@1234\"\n}"
             }
           },
           "event": [
@@ -546,6 +554,112 @@
       "name": "3. Spare parts",
       "item": [
         {
+          "name": "Parts finder: compatible, in stock, cheapest first",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/parts/finder?deviceModelId=8&category=SCREEN&inStockOnly=true&sort=PRICE_ASC",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "parts",
+                "finder"
+              ],
+              "query": [
+                {
+                  "key": "deviceModelId",
+                  "value": "8"
+                },
+                {
+                  "key": "category",
+                  "value": "SCREEN"
+                },
+                {
+                  "key": "inStockOnly",
+                  "value": "true"
+                },
+                {
+                  "key": "sort",
+                  "value": "PRICE_ASC"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('only compatible parts', () => pm.expect(pm.response.json().parts.every(p => p.matchType)).to.be.true);",
+                  "if (pm.response.json().parts.length) pm.collectionVariables.set('partId', pm.response.json().parts[0].part.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Parts finder: OEM under ₹10,000 by warranty",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/parts/finder?deviceModelId=1&quality=OEM&maxPrice=10000&sort=WARRANTY",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "parts",
+                "finder"
+              ],
+              "query": [
+                {
+                  "key": "deviceModelId",
+                  "value": "1"
+                },
+                {
+                  "key": "quality",
+                  "value": "OEM"
+                },
+                {
+                  "key": "maxPrice",
+                  "value": "10000"
+                },
+                {
+                  "key": "sort",
+                  "value": "WARRANTY"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Compatible parts for Lenovo LOQ keyboards",
           "request": {
             "method": "GET",
@@ -729,6 +843,46 @@
           ]
         },
         {
+          "name": "Cost estimate before submitting",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/analysis/cost-estimate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "analysis",
+                "cost-estimate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceModelId\": 8,\n  \"symptoms\": [\n    \"CRACKED_SCREEN\"\n  ]\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const e = pm.response.json();",
+                  "pm.test('parts + labour + additional = total', () => pm.expect(Number((e.partsCost + e.labourCost + e.additionalCost).toFixed(2))).to.eql(e.total));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Submit repair request",
           "request": {
             "method": "POST",
@@ -760,7 +914,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"deviceId\": \"{{deviceId}}\",\n  \"title\": \"Screen cracked\",\n  \"description\": \"Dropped the phone, glass is shattered\",\n  \"symptoms\": [\n    \"CRACKED_SCREEN\"\n  ],\n  \"latitude\": 12.9166,\n  \"longitude\": 77.6101\n}"
+              "raw": "{\n  \"deviceId\": {{deviceId}},\n  \"title\": \"Screen cracked\",\n  \"description\": \"Dropped the phone, glass is shattered\",\n  \"symptoms\": [\n    \"CRACKED_SCREEN\"\n  ],\n  \"latitude\": 12.9166,\n  \"longitude\": 77.6101,\n  \"autoAssign\": false\n}"
             }
           },
           "event": [
@@ -810,7 +964,7 @@
           }
         },
         {
-          "name": "Repair detail (tracking, estimates, diagnosis)",
+          "name": "Repair detail (tracking, diagnosis, estimate, quotations, assignments)",
           "request": {
             "method": "GET",
             "header": [
@@ -843,7 +997,7 @@
           }
         },
         {
-          "name": "Recommended technicians",
+          "name": "Recommended technicians (with reasons and estimated cost)",
           "request": {
             "method": "GET",
             "header": [
@@ -986,78 +1140,6 @@
                 }
               ]
             }
-          }
-        },
-        {
-          "name": "Open jobs ranked for me",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/technician/jobs/open",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "technician",
-                "jobs",
-                "open"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{techToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Submit quotation",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/estimates",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "repairs",
-                "{{repairId}}",
-                "estimates"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{techToken}}",
-                  "type": "string"
-                }
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"labourCost\": 800,\n  \"estimatedDays\": 2,\n  \"warrantyDays\": 90,\n  \"notes\": \"Includes testing\"\n}"
-            }
           },
           "event": [
             {
@@ -1065,47 +1147,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.collectionVariables.set('estimateId', pm.response.json().id);"
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('techId', pm.response.json().id);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "My quotations",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{baseUrl}}/api/technician/estimates",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "technician",
-                "estimates"
-              ]
-            },
-            "auth": {
-              "type": "bearer",
-              "bearer": [
-                {
-                  "key": "token",
-                  "value": "{{techToken}}",
-                  "type": "string"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "name": "Assigned repairs",
+          "name": "Assigned jobs",
           "request": {
             "method": "GET",
             "header": [
@@ -1136,15 +1186,70 @@
                 }
               ]
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My quotations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/technician/quotations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "technician",
+                "quotations"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{techToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "6. Lifecycle",
+      "name": "6. Six-stage lifecycle",
       "item": [
         {
-          "name": "Customer accepts quotation",
+          "name": "Stage 2: customer assigns the technician",
           "request": {
             "method": "POST",
             "header": [
@@ -1154,7 +1259,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/estimates/{{estimateId}}/accept",
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/assign",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1162,9 +1267,7 @@
                 "api",
                 "repairs",
                 "{{repairId}}",
-                "estimates",
-                "{{estimateId}}",
-                "accept"
+                "assign"
               ]
             },
             "auth": {
@@ -1176,11 +1279,27 @@
                   "type": "string"
                 }
               ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"technicianId\": {{techId}}\n}"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is TECHNICIAN_ASSIGNED', () => pm.expect(pm.response.json().summary.status).to.eql('TECHNICIAN_ASSIGNED'));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Technician starts repair",
+          "name": "Stage 3: technician starts inspection",
           "request": {
             "method": "POST",
             "header": [
@@ -1190,7 +1309,7 @@
               }
             ],
             "url": {
-              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/start",
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/inspect",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1198,7 +1317,7 @@
                 "api",
                 "repairs",
                 "{{repairId}}",
-                "start"
+                "inspect"
               ]
             },
             "auth": {
@@ -1215,10 +1334,163 @@
               "mode": "raw",
               "raw": "{\n  \"note\": \"Device received\"\n}"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is INSPECTION', () => pm.expect(pm.response.json().summary.status).to.eql('INSPECTION'));"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "Technician completes repair",
+          "name": "Stage 4: technician sends final quotation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/quotation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repairs",
+                "{{repairId}}",
+                "quotation"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{techToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"inspectionFindings\": \"Glass and LCD cracked, frame fine\",\n  \"partId\": {{partId}},\n  \"labourCost\": 900,\n  \"additionalCharges\": 150,\n  \"additionalChargesNote\": \"Adhesive and screen protector\",\n  \"estimatedDays\": 1,\n  \"warrantyDays\": 90\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Estimate vs quotation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repairs",
+                "{{repairId}}"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('comparison present', () => pm.expect(pm.response.json().costComparison.verdict).to.be.oneOf(['IN_LINE','ABOVE_ESTIMATE','BELOW_ESTIMATE']));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stage 5: customer approves quotation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/quotation/approve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repairs",
+                "{{repairId}}",
+                "quotation",
+                "approve"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is IN_PROGRESS', () => pm.expect(pm.response.json().summary.status).to.eql('IN_PROGRESS'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stage 6: technician completes repair",
           "request": {
             "method": "POST",
             "header": [
@@ -1253,7 +1525,19 @@
               "mode": "raw",
               "raw": "{\n  \"note\": \"Screen replaced\"\n}"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('status is COMPLETED', () => pm.expect(pm.response.json().summary.status).to.eql('COMPLETED'));"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Customer reviews",
@@ -1289,9 +1573,20 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Great service\"\n}"
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Quick and tidy\"\n}"
             }
-          }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "Notifications",
@@ -1322,6 +1617,94 @@
                   "type": "string"
                 }
               ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "(Alternative) technician declines",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/decline",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repairs",
+                "{{repairId}}",
+                "decline"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{techToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Fully booked\"\n}"
+            }
+          }
+        },
+        {
+          "name": "(Alternative) customer rejects quotation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/repairs/{{repairId}}/quotation/reject",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repairs",
+                "{{repairId}}",
+                "quotation",
+                "reject"
+              ]
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{customerToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"note\": \"Too expensive\"\n}"
             }
           }
         }
@@ -1359,6 +1742,77 @@
               "raw": "{\n  \"deviceModelId\": 1,\n  \"repairCost\": 3000,\n  \"purchaseYear\": 2023\n}"
             }
           }
+        },
+        {
+          "name": "Cost estimate for a chosen technician and part",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/analysis/cost-estimate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "analysis",
+                "cost-estimate"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceModelId\": 1,\n  \"repairCategory\": \"KEYBOARD\",\n  \"technicianId\": 1\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "E-waste impact dashboard",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/impact",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "impact"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

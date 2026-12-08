@@ -42,7 +42,7 @@ public class DiagnosisService {
                 request.getDescription());
     }
 
-    List<Finding> run(DeviceCategory category, Set<String> symptoms, String description) {
+    public List<Finding> run(DeviceCategory category, Set<String> symptoms, String description) {
         return engine.diagnose(rules.findApplicable(category), symptoms == null ? Set.of() : symptoms, description);
     }
 }

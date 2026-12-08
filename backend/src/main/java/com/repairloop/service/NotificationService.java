@@ -17,6 +17,7 @@ import com.repairloop.repository.NotificationRepository;
 import com.repairloop.repository.RepairEstimateRepository;
 import com.repairloop.repository.RepairRequestRepository;
 import com.repairloop.repository.TechnicianRepository;
+import com.repairloop.repository.UserRepository;
 import com.repairloop.web.dto.AdminDtos.NotificationDto;
 import com.repairloop.web.dto.TechnicianDtos.RecommendationDto;
 
@@ -29,19 +30,19 @@ public class NotificationService {
     private final RepairRequestRepository repairs;
     private final RepairEstimateRepository estimates;
     private final TechnicianRepository technicianRepo;
-    private final TechnicianService technicians;
+    private final UserRepository users;
     private final AppProperties props;
     private final EmailService email;
 
     public NotificationService(NotificationRepository notifications, RepairRequestRepository repairs,
                                RepairEstimateRepository estimates, TechnicianRepository technicianRepo,
-                               TechnicianService technicians, AppProperties props, EmailService email) {
+                               UserRepository users, AppProperties props, EmailService email) {
+        this.users = users;
         this.email = email;
         this.notifications = notifications;
         this.repairs = repairs;
         this.estimates = estimates;
         this.technicianRepo = technicianRepo;
-        this.technicians = technicians;
         this.props = props;
     }
 
@@ -62,41 +63,51 @@ public class NotificationService {
     public void onStatusChanged(RepairEvents.StatusChanged e) {
         RepairRequest r = repairs.findById(e.repairId()).orElseThrow();
         String link = "/repairs/" + r.getId();
+        if (e.from() == null) {
+            notify(r.getCustomer(), "Repair request submitted",
+                    "\"" + r.getTitle() + "\" was diagnosed and estimated. Choose a technician to continue.", link);
+            return;
+        }
         String msg = "\"" + r.getTitle() + "\" is now: " + e.to().getLabel()
                 + (e.note() == null ? "" : " — " + e.note());
         notify(r.getCustomer(), "Repair status updated", msg, link);
-        if (r.getAssignedTechnician() != null
-                && (e.to() == RepairStatus.ESTIMATE_APPROVED || e.to() == RepairStatus.CANCELLED)) {
-            notify(r.getAssignedTechnician().getUser(),
-                    e.to() == RepairStatus.ESTIMATE_APPROVED ? "Your quotation was accepted" : "Repair cancelled",
-                    msg, link);
+        if (e.to() == RepairStatus.IN_PROGRESS && r.getAssignedTechnician() != null) {
+            notify(r.getAssignedTechnician().getUser(), "Quotation approved",
+                    "The customer approved your quotation for \"" + r.getTitle() + "\". You can start the repair.",
+                    link);
         }
     }
 
-    /** Pushes a new job to the best-matching technicians as soon as it is diagnosed. */
     @EventListener
-    public void onRepairSubmitted(RepairEvents.RepairSubmitted e) {
+    public void onTechnicianAssigned(RepairEvents.TechnicianAssigned e) {
         RepairRequest r = repairs.findById(e.repairId()).orElseThrow();
-        notifyTopTechnicians(r, props.ranking().notifyTopTechnicians(), "New repair job matches your skills");
-    }
-
-    public int notifyTopTechnicians(RepairRequest r, int limit, String title) {
-        List<RecommendationDto> top = technicians.recommend(r, limit);
-        for (RecommendationDto rec : top) {
-            technicianRepo.findById(rec.technician().id()).ifPresent(t -> notify(t.getUser(), title,
-                    r.getDevice().getDeviceModel().displayName() + ": " + r.getTitle() + " (match score "
-                            + Math.round(rec.score()) + ")", "/technician/jobs"));
-        }
-        return top.size();
+        technicianRepo.findById(e.technicianId()).ifPresent(t -> notify(t.getUser(), "New repair job assigned",
+                r.getDevice().getDeviceModel().displayName() + ": " + r.getTitle()
+                        + ". Inspect the device, then send your quotation.", "/repairs/" + r.getId()));
     }
 
     @EventListener
-    public void onEstimateSubmitted(RepairEvents.EstimateSubmitted e) {
-        RepairEstimate est = estimates.findById(e.estimateId()).orElseThrow();
-        RepairRequest r = est.getRepairRequest();
-        notify(r.getCustomer(), "New quotation received",
-                est.getTechnician().getBusinessName() + " quoted ₹" + est.getTotalCost().toPlainString()
-                        + " for \"" + r.getTitle() + "\"", "/repairs/" + r.getId());
+    public void onQuotationSubmitted(RepairEvents.QuotationSubmitted e) {
+        RepairEstimate q = estimates.findById(e.estimateId()).orElseThrow();
+        RepairRequest r = q.getRepairRequest();
+        notify(r.getCustomer(), "Quotation received",
+                q.getTechnician().getBusinessName() + " quoted ₹" + q.getTotalCost().toPlainString() + " for \""
+                        + r.getTitle() + "\". Compare it with the estimate and approve or reject it.",
+                "/repairs/" + r.getId());
+    }
+
+    @EventListener
+    public void onNotice(RepairEvents.Notice e) {
+        users.findById(e.userId()).ifPresent(u -> notify(u, e.title(), e.message(), e.link()));
+    }
+
+    /** Reminds the customer that a request is still waiting for a technician. */
+    public void remindToAssign(RepairRequest r, List<RecommendationDto> top) {
+        String names = top.stream().limit(3).map(x -> x.technician().businessName()).toList().toString()
+                .replaceAll("[\\[\\]]", "");
+        notify(r.getCustomer(), "Choose a technician",
+                "\"" + r.getTitle() + "\" is still waiting for a technician."
+                        + (names.isBlank() ? "" : " Top matches: " + names + "."), "/repairs/" + r.getId());
     }
 
     @Transactional(readOnly = true)

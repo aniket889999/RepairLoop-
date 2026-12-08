@@ -2,9 +2,13 @@ package com.repairloop.service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.core.io.PathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -12,25 +16,25 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.repairloop.common.ApiException;
 import com.repairloop.config.AppProperties;
-import com.repairloop.storage.BlobStore;
 
-/** Validates uploaded device images and stores them under random names in the configured {@link BlobStore}. */
+/** Validates uploaded device images and stores them on disk under random names. */
 @Service
 public class FileStorageService {
 
     private static final Map<String, String> EXTENSIONS = Map.of(
             "image/jpeg", ".jpg", "image/png", ".png", "image/webp", ".webp");
 
-    private final BlobStore store;
+    private final Path root;
     private final AppProperties.Upload cfg;
 
     /** A stored file and its media type. */
     public record StoredFile(Resource resource, MediaType mediaType) {
     }
 
-    public FileStorageService(AppProperties props, BlobStore store) {
+    public FileStorageService(AppProperties props) throws IOException {
         this.cfg = props.upload();
-        this.store = store;
+        this.root = Path.of(cfg.dir()).toAbsolutePath().normalize();
+        Files.createDirectories(root);
     }
 
     public String storeImage(MultipartFile file) {
@@ -51,7 +55,7 @@ public class FileStorageService {
         }
         String name = UUID.randomUUID() + EXTENSIONS.get(type);
         try (InputStream in = file.getInputStream()) {
-            store.put(name, in, file.getSize(), type);
+            Files.copy(in, root.resolve(name), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             throw new IllegalStateException("Could not store file", e);
         }
@@ -62,7 +66,11 @@ public class FileStorageService {
         if (!name.matches("[0-9a-f\\-]{36}\\.(jpg|png|webp)")) {
             throw ApiException.notFound("File", name);
         }
-        Resource r = store.get(name).orElseThrow(() -> ApiException.notFound("File", name));
+        Path p = root.resolve(name).normalize();
+        if (!p.startsWith(root) || !Files.isRegularFile(p)) {
+            throw ApiException.notFound("File", name);
+        }
+        Resource r = new PathResource(p);
         MediaType type = switch (name.substring(name.lastIndexOf('.') + 1)) {
             case "png" -> MediaType.IMAGE_PNG;
             case "webp" -> MediaType.parseMediaType("image/webp");

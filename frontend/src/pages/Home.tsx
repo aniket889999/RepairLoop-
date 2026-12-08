@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { useClientConfig } from '../lib/config';
 
 const FEATURES = [
-  { icon: Cpu, title: 'Smart diagnosis', text: 'Pick symptoms and describe the problem. A transparent rule engine suggests the likely repair category.' },
+  { icon: Cpu, title: 'Smart diagnosis', text: 'Pick symptoms and describe the problem. Weighted rules rank the likely problems with confidence scores, reasons and next steps.' },
   { icon: Search, title: 'Compatible parts', text: 'Verified compatibility records plus spec-level fitment matching across brands.' },
-  { icon: MapPin, title: 'Ranked technicians', text: 'Weighted scoring on rating, expertise, cost, availability and distance, with the full breakdown shown.' },
-  { icon: GitCompare, title: 'Compare quotations', text: 'Side-by-side quotes with parts, labour, warranty and turnaround time.' },
+  { icon: MapPin, title: 'Ranked technicians', text: 'Ranked on rating, expertise, estimated charges, availability and experience, with the reasons for each one.' },
+  { icon: GitCompare, title: 'Cost estimator', text: 'Parts + labour + additional charges before you confirm, then compared with the technician\'s final quotation.' },
   { icon: Timer, title: 'Live tracking', text: 'Six-stage lifecycle with a complete audit trail and automatic notifications.' },
   { icon: Recycle, title: 'Repair vs replace', text: 'See the saving, device value and e-waste avoided before you decide.' },
 ];

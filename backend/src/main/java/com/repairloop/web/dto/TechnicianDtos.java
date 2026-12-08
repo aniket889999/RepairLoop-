@@ -39,9 +39,15 @@ public final class TechnicianDtos {
                                    Set<RepairCategory> skills, Set<DeviceCategory> deviceCategories) {
     }
 
-    /** costBasis is the technician's quote when quoted, otherwise a standard-job estimate. */
+    /**
+     * A ranked technician for a repair request.
+     *
+     * @param estimatedCost this technician's estimated charge (cost estimator with their labour rate)
+     * @param reasons       plain-language reasons for the ranking
+     */
     public record RecommendationDto(int rank, TechnicianDto technician, double score, Map<String, Double> breakdown,
-                                    Double distanceKm, BigDecimal costBasis, boolean quoted) {
+                                    Double distanceKm, BigDecimal estimatedCost, List<String> reasons,
+                                    int activeJobs) {
     }
 
     public record ReviewDto(Long id, int rating, String comment, String customerName, LocalDateTime createdAt) {

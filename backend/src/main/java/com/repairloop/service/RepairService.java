@@ -3,6 +3,7 @@ package com.repairloop.service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,7 +16,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.repairloop.common.ApiException;
 import com.repairloop.config.AppProperties;
+import com.repairloop.domain.AssignmentStatus;
 import com.repairloop.domain.Device;
+import com.repairloop.domain.DiagnosisResult;
 import com.repairloop.domain.EstimateStatus;
 import com.repairloop.domain.Part;
 import com.repairloop.domain.RepairEstimate;
@@ -24,17 +27,24 @@ import com.repairloop.domain.RepairStatus;
 import com.repairloop.domain.Review;
 import com.repairloop.domain.Role;
 import com.repairloop.domain.Technician;
+import com.repairloop.domain.TechnicianAssignment;
 import com.repairloop.domain.User;
+import com.repairloop.repository.DiagnosisResultRepository;
 import com.repairloop.repository.RepairEstimateRepository;
 import com.repairloop.repository.RepairRequestRepository;
 import com.repairloop.repository.RepairTrackingRepository;
 import com.repairloop.repository.ReviewRepository;
+import com.repairloop.repository.TechnicianAssignmentRepository;
 import com.repairloop.repository.TechnicianRepository;
 import com.repairloop.repository.UserRepository;
 import com.repairloop.security.AuthPrincipal;
 import com.repairloop.service.engine.DiagnosisEngine.Finding;
-import com.repairloop.web.dto.RepairDtos.EstimateCreate;
+import com.repairloop.web.dto.CatalogDtos.DiagnosisFindingDto;
+import com.repairloop.web.dto.PartDtos.CompatiblePartDto;
+import com.repairloop.web.dto.RepairDtos.AssignRequest;
+import com.repairloop.web.dto.RepairDtos.CostEstimateDto;
 import com.repairloop.web.dto.RepairDtos.EstimateDto;
+import com.repairloop.web.dto.RepairDtos.QuotationCreate;
 import com.repairloop.web.dto.RepairDtos.RepairCreate;
 import com.repairloop.web.dto.RepairDtos.RepairDetailDto;
 import com.repairloop.web.dto.RepairDtos.RepairSummaryDto;
@@ -42,7 +52,11 @@ import com.repairloop.web.dto.RepairDtos.ReviewCreate;
 import com.repairloop.web.dto.TechnicianDtos.RecommendationDto;
 import com.repairloop.web.dto.TechnicianDtos.ReviewDto;
 
-/** Modules 1, 4 and 5: repair requests, quotations, lifecycle actions and reviews. */
+/**
+ * Repair requests through the six tracked stages:
+ * Request Submitted → Technician Assigned → Device Inspection → Quotation Provided
+ * → Repair in Progress → Repair Completed.
+ */
 @Service
 @Transactional
 public class RepairService {
@@ -50,10 +64,14 @@ public class RepairService {
     static final int MAX_IMAGES = 5;
     static final Set<RepairStatus> NOT_FINISHED = EnumSet.complementOf(
             EnumSet.of(RepairStatus.COMPLETED, RepairStatus.CANCELLED));
+    /** A technician who declined, or whose quotation was rejected, is not assigned the same request again. */
+    static final Set<AssignmentStatus> ENDED_BADLY = EnumSet.of(AssignmentStatus.DECLINED, AssignmentStatus.RELEASED);
 
     private final RepairRequestRepository repairs;
     private final RepairEstimateRepository estimates;
     private final RepairTrackingRepository tracking;
+    private final TechnicianAssignmentRepository assignments;
+    private final DiagnosisResultRepository diagnosisResults;
     private final ReviewRepository reviews;
     private final UserRepository users;
     private final TechnicianRepository technicianRepo;
@@ -61,19 +79,24 @@ public class RepairService {
     private final DiagnosisService diagnosis;
     private final TechnicianService technicians;
     private final PartService parts;
+    private final CostEstimateService costs;
     private final RepairLifecycleService lifecycle;
     private final FileStorageService files;
     private final ApplicationEventPublisher events;
     private final AppProperties props;
 
     public RepairService(RepairRequestRepository repairs, RepairEstimateRepository estimates,
-                         RepairTrackingRepository tracking, ReviewRepository reviews, UserRepository users,
+                         RepairTrackingRepository tracking, TechnicianAssignmentRepository assignments,
+                         DiagnosisResultRepository diagnosisResults, ReviewRepository reviews, UserRepository users,
                          TechnicianRepository technicianRepo, DeviceService devices, DiagnosisService diagnosis,
-                         TechnicianService technicians, PartService parts, RepairLifecycleService lifecycle,
-                         FileStorageService files, ApplicationEventPublisher events, AppProperties props) {
+                         TechnicianService technicians, PartService parts, CostEstimateService costs,
+                         RepairLifecycleService lifecycle, FileStorageService files,
+                         ApplicationEventPublisher events, AppProperties props) {
         this.repairs = repairs;
         this.estimates = estimates;
         this.tracking = tracking;
+        this.assignments = assignments;
+        this.diagnosisResults = diagnosisResults;
         this.reviews = reviews;
         this.users = users;
         this.technicianRepo = technicianRepo;
@@ -81,17 +104,18 @@ public class RepairService {
         this.diagnosis = diagnosis;
         this.technicians = technicians;
         this.parts = parts;
+        this.costs = costs;
         this.lifecycle = lifecycle;
         this.files = files;
         this.events = events;
         this.props = props;
     }
 
-    // ---------- customer ----------
+    // ---------- 1. Request Submitted ----------
 
     /**
-     * Creates the request, runs the rule-based diagnosis automatically, moves it
-     * to DIAGNOSED and notifies the best-matching technicians.
+     * Creates the request, stores the rule-based diagnosis and the cost estimate, and,
+     * if asked, assigns the best-ranked available technician straight away.
      */
     public RepairDetailDto create(AuthPrincipal me, RepairCreate in) {
         Device device = devices.owned(me.userId(), in.deviceId());
@@ -107,16 +131,39 @@ public class RepairService {
         r.setSymptoms(in.symptoms() == null ? new LinkedHashSet<>() : new LinkedHashSet<>(in.symptoms()));
         r.setLatitude(in.latitude());
         r.setLongitude(in.longitude());
-        repairs.save(r);
-        lifecycle.recordCreated(r, customer);
 
         List<Finding> findings = diagnosis.diagnose(r);
         Finding top = findings.get(0);
         r.setPrimaryCategory(top.category());
         r.setDiagnosisConfidence(top.confidence());
-        lifecycle.transition(r, RepairStatus.DIAGNOSED, null,
-                "Automatic rule-based diagnosis: " + top.category().getLabel() + " (" + top.confidence() + "% confidence)");
-        events.publishEvent(new RepairEvents.RepairSubmitted(r.getId()));
+
+        CostEstimateDto est = costs.estimate(device.getDeviceModel(), top.category(), in.partId());
+        r.setEstimatedPart(est.partId() == null ? null : parts.find(est.partId()));
+        r.setEstimatedPartsCost(est.partsCost());
+        r.setEstimatedLabourCost(est.labourCost());
+        r.setEstimatedAdditionalCost(est.additionalCost());
+        r.setEstimatedTotalCost(est.total());
+        repairs.save(r);
+
+        for (int i = 0; i < findings.size(); i++) {
+            Finding f = findings.get(i);
+            DiagnosisResult d = new DiagnosisResult();
+            d.setRepairRequest(r);
+            d.setRankNo(i + 1);
+            d.setRepairCategory(f.category());
+            d.setConfidence(f.confidence());
+            d.setScore(f.score());
+            String evidence = String.join(" | ", f.evidence());
+            d.setEvidence(evidence.length() > 1000 ? evidence.substring(0, 1000) : evidence);
+            diagnosisResults.save(d);
+        }
+        lifecycle.recordCreated(r, customer, "Repair request submitted. Rule-based diagnosis: "
+                + top.category().getLabel() + " (" + top.confidence() + "% confidence). Estimated cost ₹"
+                + est.total().toPlainString() + ".");
+
+        if (Boolean.TRUE.equals(in.autoAssign())) {
+            autoAssign(r);
+        }
         return detail(me, r.getId());
     }
 
@@ -140,40 +187,201 @@ public class RepairService {
         return repairs.findByCustomerIdOrderByCreatedAtDesc(customerId).stream().map(this::summary).toList();
     }
 
-    public RepairDetailDto cancel(AuthPrincipal me, Long id, String note) {
+    @Transactional(readOnly = true)
+    public List<RecommendationDto> recommendations(AuthPrincipal me, Long id, int limit) {
+        RepairRequest r = find(id);
+        requireCanView(me, r);
+        return technicians.recommend(r, limit);
+    }
+
+    // ---------- 2. Technician Assigned ----------
+
+    /** The customer (or an admin) picks a technician, usually from the ranked recommendations. */
+    public RepairDetailDto assign(AuthPrincipal me, Long id, AssignRequest in) {
         RepairRequest r = find(id);
         if (!me.isAdmin()) {
             requireOwner(me, r);
         }
-        lifecycle.transition(r, RepairStatus.CANCELLED, users.getReferenceById(me.userId()),
-                note == null || note.isBlank() ? "Cancelled" : note);
-        estimates.findByRepairRequestIdOrderByTotalCostAsc(id).stream()
-                .filter(e -> e.getStatus() == EstimateStatus.PENDING)
-                .forEach(e -> e.setStatus(EstimateStatus.REJECTED));
+        Technician t = technicians.find(in.technicianId());
+        doAssign(r, t, users.getReferenceById(me.userId()), in.note());
         return detail(me, id);
     }
 
-    public RepairDetailDto acceptEstimate(AuthPrincipal me, Long id, Long estimateId) {
+    /** Assigns the best-ranked technician who can take the job; returns false if nobody can. */
+    public boolean autoAssign(RepairRequest r) {
+        for (RecommendationDto rec : technicians.recommend(r, 20)) {
+            Technician t = technicians.find(rec.technician().id());
+            if (canTake(r, t)) {
+                doAssign(r, t, null, "Assigned automatically to the best-ranked available technician");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean canTake(RepairRequest r, Technician t) {
+        return t.isAvailable() && t.getUser().isEnabled()
+                && t.getDeviceCategories().contains(r.getDevice().getDeviceModel().getCategory())
+                && technicians.activeJobs(t.getId()) < t.getMaxActiveJobs()
+                && !assignments.existsByRepairRequestIdAndTechnicianIdAndStatusIn(r.getId(), t.getId(), ENDED_BADLY);
+    }
+
+    private void doAssign(RepairRequest r, Technician t, User by, String note) {
+        if (r.getStatus() != RepairStatus.SUBMITTED) {
+            throw ApiException.conflict("A technician can only be assigned while the request is waiting for one");
+        }
+        if (!t.isAvailable() || !t.getUser().isEnabled()) {
+            throw ApiException.conflict(t.getBusinessName() + " is not taking new jobs right now");
+        }
+        if (!t.getDeviceCategories().contains(r.getDevice().getDeviceModel().getCategory())) {
+            throw ApiException.badRequest(t.getBusinessName() + " does not repair "
+                    + r.getDevice().getDeviceModel().getCategory().getLabel().toLowerCase() + "s");
+        }
+        if (technicians.activeJobs(t.getId()) >= t.getMaxActiveJobs()) {
+            throw ApiException.conflict(t.getBusinessName() + " has no free job slots");
+        }
+        if (assignments.existsByRepairRequestIdAndTechnicianIdAndStatusIn(r.getId(), t.getId(), ENDED_BADLY)) {
+            throw ApiException.conflict(t.getBusinessName() + " already declined or was released from this request");
+        }
+        RecommendationDto rec = technicians.recommend(r, 50).stream()
+                .filter(x -> x.technician().id().equals(t.getId())).findFirst().orElse(null);
+        TechnicianAssignment a = new TechnicianAssignment();
+        a.setRepairRequest(r);
+        a.setTechnician(t);
+        a.setAssignedBy(by);
+        a.setMatchScore(rec == null ? null : rec.score());
+        a.setEstimatedCost(rec == null ? null : rec.estimatedCost());
+        a.setNote(note);
+        assignments.save(a);
+        r.setAssignedTechnician(t);
+        lifecycle.transition(r, RepairStatus.TECHNICIAN_ASSIGNED, by, "Assigned to " + t.getBusinessName()
+                + (rec == null ? "" : " (match score " + Math.round(rec.score()) + "/100, estimated ₹"
+                + rec.estimatedCost().toPlainString() + ")"));
+        events.publishEvent(new RepairEvents.TechnicianAssigned(r.getId(), t.getId()));
+    }
+
+    /** The assigned technician turns the job down; the request goes back to waiting for a technician. */
+    public RepairDetailDto decline(AuthPrincipal me, Long id, String note) {
+        RepairRequest r = assignedTo(me, id);
+        if (r.getStatus() != RepairStatus.TECHNICIAN_ASSIGNED) {
+            throw ApiException.conflict("A job can only be declined before inspection starts");
+        }
+        endAssignment(r, AssignmentStatus.DECLINED, note);
+        String who = r.getAssignedTechnician().getBusinessName();
+        r.setAssignedTechnician(null);
+        lifecycle.transition(r, RepairStatus.SUBMITTED, users.getReferenceById(me.userId()),
+                who + " declined the job" + (blank(note) ? "" : ": " + note) + ". Choose another technician.");
+        return detail(me, id);
+    }
+
+    // ---------- 3. Device Inspection ----------
+
+    public RepairDetailDto startInspection(AuthPrincipal me, Long id, String note) {
+        RepairRequest r = assignedTo(me, id);
+        lifecycle.transition(r, RepairStatus.INSPECTION, users.getReferenceById(me.userId()),
+                blank(note) ? "Device received; inspection started" : note);
+        return detail(me, id);
+    }
+
+    // ---------- 4. Quotation Provided ----------
+
+    /** After inspecting, the technician sends the final quotation: parts + labour + additional charges. */
+    public EstimateDto submitQuotation(AuthPrincipal me, Long id, QuotationCreate in) {
+        RepairRequest r = assignedTo(me, id);
+        if (r.getStatus() != RepairStatus.INSPECTION) {
+            throw ApiException.conflict("Inspect the device before sending a quotation");
+        }
+        Technician tech = r.getAssignedTechnician();
+        if (estimates.existsByRepairRequestIdAndTechnicianId(id, tech.getId())) {
+            throw ApiException.conflict("You have already sent a quotation for this repair");
+        }
+        Part part = null;
+        BigDecimal partsCost = in.partsCost() == null ? BigDecimal.ZERO : in.partsCost();
+        if (in.partId() != null) {
+            CompatiblePartDto fit = parts.fitment(r.getDevice().getDeviceModel().getId(), in.partId())
+                    .orElseThrow(() -> ApiException.badRequest("The selected part is not compatible with this device"));
+            part = parts.find(fit.part().id());
+            if (in.partsCost() == null) {
+                partsCost = part.getPrice();
+            }
+        }
+        BigDecimal additional = in.additionalCharges() == null ? BigDecimal.ZERO : in.additionalCharges();
+        RepairEstimate q = new RepairEstimate();
+        q.setRepairRequest(r);
+        q.setTechnician(tech);
+        q.setPart(part);
+        q.setInspectionFindings(in.inspectionFindings().trim());
+        q.setLabourCost(in.labourCost());
+        q.setPartsCost(partsCost);
+        q.setAdditionalCharges(additional);
+        q.setAdditionalChargesNote(in.additionalChargesNote());
+        q.setTotalCost(in.labourCost().add(partsCost).add(additional));
+        q.setEstimatedDays(in.estimatedDays());
+        q.setWarrantyDays(in.warrantyDays());
+        q.setNotes(in.notes());
+        q.setValidUntil(LocalDateTime.now().plusDays(props.estimates().validityDays()));
+        estimates.save(q);
+        var cmp = costs.compare(r, q);
+        lifecycle.transition(r, RepairStatus.QUOTATION_PROVIDED, users.getReferenceById(me.userId()),
+                "Quotation ₹" + q.getTotalCost().toPlainString()
+                        + (cmp == null ? "" : " (platform estimate ₹" + cmp.estimated().toPlainString() + ", "
+                        + (cmp.differencePct() >= 0 ? "+" : "") + cmp.differencePct() + "%)"));
+        events.publishEvent(new RepairEvents.QuotationSubmitted(q.getId()));
+        return DtoMapper.estimate(q);
+    }
+
+    // ---------- 5. Repair in Progress ----------
+
+    /** The customer approves the quotation, which starts the repair. */
+    public RepairDetailDto approveQuotation(AuthPrincipal me, Long id) {
         RepairRequest r = find(id);
         requireOwner(me, r);
-        RepairEstimate chosen = estimates.findById(estimateId)
-                .filter(e -> e.getRepairRequest().getId().equals(id))
-                .orElseThrow(() -> ApiException.notFound("Estimate", estimateId));
-        if (chosen.getStatus() != EstimateStatus.PENDING) {
-            throw ApiException.conflict("Only pending estimates can be accepted");
+        if (r.getStatus() != RepairStatus.QUOTATION_PROVIDED) {
+            throw ApiException.conflict("There is no quotation waiting for approval");
         }
-        if (chosen.getValidUntil().isBefore(LocalDateTime.now())) {
-            throw ApiException.conflict("This estimate has expired");
+        RepairEstimate q = pendingQuotation(r);
+        q.setStatus(EstimateStatus.ACCEPTED);
+        r.setAcceptedEstimate(q);
+        lifecycle.transition(r, RepairStatus.IN_PROGRESS, users.getReferenceById(me.userId()),
+                "Customer approved the quotation of ₹" + q.getTotalCost().toPlainString() + "; repair started");
+        return detail(me, id);
+    }
+
+    /** The customer rejects the quotation; the technician is released and another one can be chosen. */
+    public RepairDetailDto rejectQuotation(AuthPrincipal me, Long id, String note) {
+        RepairRequest r = find(id);
+        requireOwner(me, r);
+        if (r.getStatus() != RepairStatus.QUOTATION_PROVIDED) {
+            throw ApiException.conflict("There is no quotation waiting for approval");
         }
-        chosen.setStatus(EstimateStatus.ACCEPTED);
-        estimates.findByRepairRequestIdOrderByTotalCostAsc(id).stream()
-                .filter(e -> e != chosen && e.getStatus() == EstimateStatus.PENDING)
-                .forEach(e -> e.setStatus(EstimateStatus.REJECTED));
-        r.setAcceptedEstimate(chosen);
-        r.setAssignedTechnician(chosen.getTechnician());
-        lifecycle.transition(r, RepairStatus.ESTIMATE_APPROVED, users.getReferenceById(me.userId()),
-                "Accepted quotation of ₹" + chosen.getTotalCost().toPlainString() + " from "
-                        + chosen.getTechnician().getBusinessName());
+        RepairEstimate q = pendingQuotation(r);
+        q.setStatus(EstimateStatus.REJECTED);
+        Technician t = r.getAssignedTechnician();
+        endAssignment(r, AssignmentStatus.RELEASED, note);
+        r.setAssignedTechnician(null);
+        lifecycle.transition(r, RepairStatus.SUBMITTED, users.getReferenceById(me.userId()),
+                "Quotation from " + t.getBusinessName() + " rejected" + (blank(note) ? "" : ": " + note)
+                        + ". Choose another technician.");
+        events.publishEvent(new RepairEvents.Notice(t.getUser().getId(), "Quotation rejected",
+                "The customer rejected your quotation for \"" + r.getTitle() + "\""
+                        + (blank(note) ? "" : ": " + note), "/technician"));
+        return detail(me, id);
+    }
+
+    // ---------- 6. Repair Completed ----------
+
+    public RepairDetailDto complete(AuthPrincipal me, Long id, String note) {
+        RepairRequest r = assignedTo(me, id);
+        lifecycle.transition(r, RepairStatus.COMPLETED, users.getReferenceById(me.userId()),
+                blank(note) ? "Repair completed" : note);
+        r.setCompletedAt(LocalDateTime.now());
+        endAssignment(r, AssignmentStatus.COMPLETED, null);
+        Technician t = r.getAssignedTechnician();
+        t.setCompletedJobs(t.getCompletedJobs() + 1);
+        RepairEstimate accepted = r.getAcceptedEstimate();
+        if (accepted != null && accepted.getPart() != null) {
+            parts.confirmFitmentFromRepair(r.getDevice().getDeviceModel(), accepted.getPart());
+        }
         return detail(me, id);
     }
 
@@ -197,95 +405,26 @@ public class RepairService {
         return DtoMapper.review(review);
     }
 
-    @Transactional(readOnly = true)
-    public List<RecommendationDto> recommendations(AuthPrincipal me, Long id, int limit) {
+    public RepairDetailDto cancel(AuthPrincipal me, Long id, String note) {
         RepairRequest r = find(id);
-        requireCanView(me, r);
-        return technicians.recommend(r, limit);
-    }
-
-    // ---------- technician ----------
-
-    public EstimateDto submitEstimate(AuthPrincipal me, Long id, EstimateCreate in) {
-        RepairRequest r = find(id);
-        Technician tech = technicians.byUser(me.userId());
-        if (!r.getStatus().isOpenForEstimates()) {
-            throw ApiException.conflict("This repair is not accepting quotations");
+        if (!me.isAdmin()) {
+            requireOwner(me, r);
         }
-        if (estimates.existsByRepairRequestIdAndTechnicianId(id, tech.getId())) {
-            throw ApiException.conflict("You have already quoted for this repair");
+        lifecycle.transition(r, RepairStatus.CANCELLED, users.getReferenceById(me.userId()),
+                blank(note) ? "Cancelled" : note);
+        estimates.findByRepairRequestIdOrderByCreatedAtAsc(id).stream()
+                .filter(e -> e.getStatus() == EstimateStatus.PENDING)
+                .forEach(e -> e.setStatus(EstimateStatus.REJECTED));
+        if (r.getAssignedTechnician() != null) {
+            Technician t = r.getAssignedTechnician();
+            endAssignment(r, AssignmentStatus.CANCELLED, note);
+            events.publishEvent(new RepairEvents.Notice(t.getUser().getId(), "Repair cancelled",
+                    "\"" + r.getTitle() + "\" was cancelled" + (blank(note) ? "" : ": " + note), "/technician"));
         }
-        Part part = null;
-        BigDecimal partsCost = in.partsCost() == null ? BigDecimal.ZERO : in.partsCost();
-        if (in.partId() != null) {
-            part = parts.find(in.partId());
-            if (part.getDeviceCategory() != r.getDevice().getDeviceModel().getCategory()) {
-                throw ApiException.badRequest("The selected part is not for this type of device");
-            }
-            if (in.partsCost() == null) {
-                partsCost = part.getPrice();
-            }
-        }
-        RepairEstimate e = new RepairEstimate();
-        e.setRepairRequest(r);
-        e.setTechnician(tech);
-        e.setPart(part);
-        e.setLabourCost(in.labourCost());
-        e.setPartsCost(partsCost);
-        e.setTotalCost(in.labourCost().add(partsCost));
-        e.setEstimatedDays(in.estimatedDays());
-        e.setWarrantyDays(in.warrantyDays());
-        e.setNotes(in.notes());
-        e.setValidUntil(LocalDateTime.now().plusDays(props.estimates().validityDays()));
-        estimates.save(e);
-        if (r.getStatus() == RepairStatus.DIAGNOSED) {
-            lifecycle.transition(r, RepairStatus.ESTIMATE_PROVIDED, null, "First quotation received");
-        }
-        events.publishEvent(new RepairEvents.EstimateSubmitted(e.getId()));
-        return DtoMapper.estimate(e);
-    }
-
-    public EstimateDto withdrawEstimate(AuthPrincipal me, Long estimateId) {
-        Technician tech = technicians.byUser(me.userId());
-        RepairEstimate e = estimates.findById(estimateId)
-                .filter(x -> x.getTechnician().getId().equals(tech.getId()))
-                .orElseThrow(() -> ApiException.notFound("Estimate", estimateId));
-        if (e.getStatus() != EstimateStatus.PENDING) {
-            throw ApiException.conflict("Only pending estimates can be withdrawn");
-        }
-        e.setStatus(EstimateStatus.WITHDRAWN);
-        reopenIfNoActiveQuotes(e.getRepairRequest(), "All quotations were withdrawn; reopened for quotes");
-        return DtoMapper.estimate(e);
-    }
-
-    /** Moves ESTIMATE_PROVIDED back to DIAGNOSED when no pending quotation is left. */
-    public void reopenIfNoActiveQuotes(RepairRequest r, String note) {
-        if (r.getStatus() == RepairStatus.ESTIMATE_PROVIDED
-                && estimates.countByRepairRequestIdAndStatus(r.getId(), EstimateStatus.PENDING) == 0) {
-            lifecycle.transition(r, RepairStatus.DIAGNOSED, null, note);
-        }
-    }
-
-    public RepairDetailDto start(AuthPrincipal me, Long id, String note) {
-        RepairRequest r = assignedTo(me, id);
-        lifecycle.transition(r, RepairStatus.IN_PROGRESS, users.getReferenceById(me.userId()),
-                note == null || note.isBlank() ? "Repair work started" : note);
         return detail(me, id);
     }
 
-    public RepairDetailDto complete(AuthPrincipal me, Long id, String note) {
-        RepairRequest r = assignedTo(me, id);
-        lifecycle.transition(r, RepairStatus.COMPLETED, users.getReferenceById(me.userId()),
-                note == null || note.isBlank() ? "Repair completed" : note);
-        r.setCompletedAt(LocalDateTime.now());
-        Technician t = r.getAssignedTechnician();
-        t.setCompletedJobs(t.getCompletedJobs() + 1);
-        RepairEstimate accepted = r.getAcceptedEstimate();
-        if (accepted != null && accepted.getPart() != null) {
-            parts.confirmFitmentFromRepair(r.getDevice().getDeviceModel(), accepted.getPart());
-        }
-        return detail(me, id);
-    }
+    // ---------- technician workspace ----------
 
     @Transactional(readOnly = true)
     public List<RepairSummaryDto> assigned(Long userId) {
@@ -294,10 +433,9 @@ public class RepairService {
     }
 
     @Transactional(readOnly = true)
-    public List<EstimateDto> myEstimates(Long userId) {
+    public List<EstimateDto> myQuotations(Long userId) {
         Technician t = technicians.byUser(userId);
-        return estimates.findByTechnicianIdOrderByCreatedAtDesc(t.getId()).stream()
-                .map(e -> DtoMapper.estimate(e)).toList();
+        return estimates.findByTechnicianIdOrderByCreatedAtDesc(t.getId()).stream().map(DtoMapper::estimate).toList();
     }
 
     // ---------- shared ----------
@@ -311,13 +449,20 @@ public class RepairService {
     public RepairDetailDto detail(AuthPrincipal me, Long id) {
         RepairRequest r = find(id);
         requireCanView(me, r);
-        List<RepairEstimate> ests = estimates.findByRepairRequestIdOrderByTotalCostAsc(id);
+        List<RepairEstimate> quotes = estimates.findByRepairRequestIdOrderByCreatedAtAsc(id);
         ReviewDto review = reviews.findByRepairRequestId(id).map(DtoMapper::review).orElse(null);
-        return new RepairDetailDto(DtoMapper.summary(r, ests.size()), r.getDescription(), Set.copyOf(r.getSymptoms()),
+        List<DiagnosisResult> stored = diagnosisResults.findByRepairRequestIdOrderByRankNo(id);
+        List<DiagnosisFindingDto> findings = stored.isEmpty() ? DtoMapper.findings(diagnosis.diagnose(r))
+                : DtoMapper.storedFindings(stored);
+        RepairEstimate current = currentQuotation(quotes);
+        return new RepairDetailDto(summary(r, quotes), r.getDescription(), Set.copyOf(r.getSymptoms()),
                 List.copyOf(r.getImages()), DtoMapper.device(r.getDevice()), r.getLatitude(), r.getLongitude(),
-                r.getDiagnosisConfidence(), DtoMapper.findings(diagnosis.diagnose(r)),
+                r.getDiagnosisConfidence(), findings, storedEstimate(r), costs.compare(r, current),
                 tracking.findByRepairRequestIdOrderByCreatedAtAscIdAsc(id).stream().map(DtoMapper::tracking).toList(),
-                ests.stream().map(DtoMapper::estimate).toList(), review, allowedActions(me, r, ests, review != null));
+                quotes.stream().map(DtoMapper::estimate).toList(),
+                assignments.findByRepairRequestIdOrderByCreatedAtAscIdAsc(id).stream().map(DtoMapper::assignment)
+                        .toList(),
+                review, allowedActions(me, r, review != null));
     }
 
     public RepairRequest find(Long id) {
@@ -330,17 +475,53 @@ public class RepairService {
         }
         if (me.is(Role.TECHNICIAN)) {
             Technician t = technicianRepo.findByUserId(me.userId()).orElse(null);
-            if (t != null && (r.getStatus().isOpenForEstimates()
-                    || (r.getAssignedTechnician() != null && r.getAssignedTechnician().getId().equals(t.getId()))
-                    || estimates.existsByRepairRequestIdAndTechnicianId(r.getId(), t.getId()))) {
+            if (t != null && assignments.existsByRepairRequestIdAndTechnicianIdAndStatusIn(r.getId(), t.getId(),
+                    EnumSet.allOf(AssignmentStatus.class))) {
                 return;
             }
         }
         throw ApiException.forbidden("You cannot view this repair request");
     }
 
+    /** The stored platform estimate, shown with its line items. */
+    private CostEstimateDto storedEstimate(RepairRequest r) {
+        if (r.getEstimatedTotalCost() == null) {
+            return null;
+        }
+        CostEstimateDto fresh = costs.stored(r);
+        // Prices may have changed since submission: report the amounts that were stored.
+        return new CostEstimateDto(fresh.repairCategory(), fresh.repairLabel(),
+                r.getEstimatedPart() == null ? null : r.getEstimatedPart().getId(),
+                r.getEstimatedPart() == null ? null : r.getEstimatedPart().getName(), r.getEstimatedPartsCost(),
+                r.getEstimatedLabourCost(), r.getEstimatedAdditionalCost(), r.getEstimatedTotalCost(), fresh.low(),
+                fresh.high(), fresh.labourHours(), fresh.lines(), fresh.rateSource());
+    }
+
+    private static RepairEstimate currentQuotation(List<RepairEstimate> quotes) {
+        return quotes.stream().filter(q -> q.getStatus() == EstimateStatus.ACCEPTED).findFirst()
+                .or(() -> quotes.stream().filter(q -> q.getStatus() == EstimateStatus.PENDING)
+                        .max(Comparator.comparing(RepairEstimate::getCreatedAt)))
+                .orElse(null);
+    }
+
+    private RepairEstimate pendingQuotation(RepairRequest r) {
+        return estimates.findByRepairRequestIdOrderByCreatedAtAsc(r.getId()).stream()
+                .filter(q -> q.getStatus() == EstimateStatus.PENDING).reduce((a, b) -> b)
+                .orElseThrow(() -> ApiException.conflict("There is no pending quotation"));
+    }
+
+    private void endAssignment(RepairRequest r, AssignmentStatus outcome, String note) {
+        assignments.findFirstByRepairRequestIdAndStatus(r.getId(), AssignmentStatus.ACTIVE)
+                .ifPresent(a -> a.end(outcome, note));
+    }
+
     private RepairSummaryDto summary(RepairRequest r) {
-        return DtoMapper.summary(r, estimates.findByRepairRequestIdOrderByTotalCostAsc(r.getId()).size());
+        return summary(r, estimates.findByRepairRequestIdOrderByCreatedAtAsc(r.getId()));
+    }
+
+    private static RepairSummaryDto summary(RepairRequest r, List<RepairEstimate> quotes) {
+        RepairEstimate current = currentQuotation(quotes);
+        return DtoMapper.summary(r, current == null ? null : current.getTotalCost());
     }
 
     private void requireOwner(AuthPrincipal me, RepairRequest r) {
@@ -358,17 +539,20 @@ public class RepairService {
         return r;
     }
 
-    private List<String> allowedActions(AuthPrincipal me, RepairRequest r, List<RepairEstimate> ests,
-                                        boolean reviewed) {
+    private List<String> allowedActions(AuthPrincipal me, RepairRequest r, boolean reviewed) {
         List<String> a = new ArrayList<>();
         RepairStatus s = r.getStatus();
         boolean owner = r.getCustomer().getId().equals(me.userId());
         if ((owner || me.isAdmin()) && s.canTransitionTo(RepairStatus.CANCELLED)) {
             a.add("CANCEL");
         }
+        if ((owner || me.isAdmin()) && s == RepairStatus.SUBMITTED) {
+            a.add("ASSIGN");
+        }
         if (owner) {
-            if (s == RepairStatus.ESTIMATE_PROVIDED) {
-                a.add("ACCEPT_ESTIMATE");
+            if (s == RepairStatus.QUOTATION_PROVIDED) {
+                a.add("APPROVE_QUOTATION");
+                a.add("REJECT_QUOTATION");
             }
             if (s == RepairStatus.COMPLETED && !reviewed) {
                 a.add("REVIEW");
@@ -377,26 +561,24 @@ public class RepairService {
                 a.add("UPLOAD_IMAGES");
             }
         }
-        if (me.is(Role.TECHNICIAN)) {
+        if (me.is(Role.TECHNICIAN) && r.getAssignedTechnician() != null) {
             Technician t = technicianRepo.findByUserId(me.userId()).orElse(null);
-            if (t != null) {
-                boolean quoted = ests.stream().anyMatch(e -> e.getTechnician().getId().equals(t.getId()));
-                boolean assigned = r.getAssignedTechnician() != null && r.getAssignedTechnician().getId().equals(t.getId());
-                if (s.isOpenForEstimates() && !quoted) {
-                    a.add("QUOTE");
-                }
-                if (ests.stream().anyMatch(e -> e.getTechnician().getId().equals(t.getId())
-                        && e.getStatus() == EstimateStatus.PENDING)) {
-                    a.add("WITHDRAW_QUOTE");
-                }
-                if (assigned && s == RepairStatus.ESTIMATE_APPROVED) {
-                    a.add("START");
-                }
-                if (assigned && s == RepairStatus.IN_PROGRESS) {
-                    a.add("COMPLETE");
+            if (t != null && r.getAssignedTechnician().getId().equals(t.getId())) {
+                switch (s) {
+                    case TECHNICIAN_ASSIGNED -> {
+                        a.add("START_INSPECTION");
+                        a.add("DECLINE");
+                    }
+                    case INSPECTION -> a.add("SEND_QUOTATION");
+                    case IN_PROGRESS -> a.add("COMPLETE");
+                    default -> { }
                 }
             }
         }
         return a;
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
     }
 }

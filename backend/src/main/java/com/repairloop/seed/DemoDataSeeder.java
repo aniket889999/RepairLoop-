@@ -28,7 +28,8 @@ import com.repairloop.service.TechnicianService;
 import com.repairloop.web.dto.AuthDtos.AuthResponse;
 import com.repairloop.web.dto.AuthDtos.RegisterRequest;
 import com.repairloop.web.dto.CatalogDtos.DeviceCreate;
-import com.repairloop.web.dto.RepairDtos.EstimateCreate;
+import com.repairloop.web.dto.RepairDtos.AssignRequest;
+import com.repairloop.web.dto.RepairDtos.QuotationCreate;
 import com.repairloop.web.dto.RepairDtos.RepairCreate;
 import com.repairloop.web.dto.RepairDtos.ReviewCreate;
 
@@ -108,64 +109,82 @@ public class DemoDataSeeder implements ApplicationRunner {
         double[] btm = {12.9166, 77.6101};
         double[] hebbal = {13.0358, 77.5970};
 
-        // A. Spec example: Lenovo LOQ keyboard - three quotations waiting for the customer to compare.
+        // A. Request Submitted: the spec's Lenovo LOQ keyboard example, waiting for the customer to pick
+        //    a technician from the ranked recommendations.
         Long loq = device(aarav, "Lenovo", "LOQ 15IRH8", "Gaming laptop", 2023);
-        Long a = repair(aarav, loq, "Keyboard keys not working",
+        repair(aarav, loq, "Keyboard keys not working",
                 "Several keys (E, R, space) stopped working and the keyboard backlight flickers. No liquid was spilled.",
-                Set.of("KEYS_NOT_WORKING"), btm);
-        quote(ravi, a, 800, "LN-5CB1L-KB", 2, 90, "Genuine Lenovo backlit keyboard, includes cleaning.");
-        quote(sneha, a, 500, "GEN-LOQ15-KB", 3, 30, "Budget non-backlit replacement.");
-        quote(arjun, a, 900, "LN-5CB1L-KB", 1, 120, "Same-day service with genuine part.");
+                Set.of("KEYS_NOT_WORKING"), btm, false);
 
-        // B. iPhone 13 cracked screen - fully completed and reviewed.
+        // B. Repair Completed and reviewed: iPhone 13 screen.
         Long ip = device(aarav, "Apple", "iPhone 13", "My iPhone", 2022);
         Long b = repair(aarav, ip, "Cracked screen after a fall",
                 "The glass is shattered at the top corner and touch is unresponsive in that area.",
-                Set.of("CRACKED_SCREEN", "TOUCH_NOT_WORKING"), btm);
-        Long bq = quote(priya, b, 1200, "AP-IP13-OLED", 1, 90, "Genuine pull OLED, True Tone preserved.");
-        quote(arjun, b, 1500, "GEN-IP13-OLED", 1, 30, null);
-        repairs.acceptEstimate(aarav, b, bq);
-        repairs.start(priya, b, "Device received at the shop");
-        repairs.complete(priya, b, "Screen replaced and tested; True Tone working");
+                Set.of("CRACKED_SCREEN", "TOUCH_NOT_WORKING"), btm, false);
+        fullRepair(aarav, priya, b, "Glass and OLED cracked; digitizer dead in the top-left corner. Frame not bent.",
+                1200, "AP-IP13-OLED", 0, null, 1, 90, "Screen replaced and tested; True Tone working");
         repairs.review(aarav, b, new ReviewCreate(5, "Quick and professional, phone looks new."));
 
-        // C. Galaxy A54 battery - in progress.
+        // C. Repair in Progress: Galaxy A54 battery.
         Long a54 = device(diya, "Samsung", "Galaxy A54 5G", null, 2023);
         Long c = repair(diya, a54, "Battery drains in a few hours",
                 "Battery goes from 100% to 20% within 4 hours of light use and the phone gets warm.",
-                Set.of("BATTERY_DRAIN"), hebbal);
-        Long cq = quote(arjun, c, 600, "SM-EB-BA546", 1, 90, "OEM battery replacement.");
-        quote(priya, c, 500, "SM-EB-BA546", 2, 90, null);
-        repairs.acceptEstimate(diya, c, cq);
-        repairs.start(arjun, c, null);
+                Set.of("BATTERY_DRAIN"), hebbal, false);
+        assign(diya, c, arjun);
+        repairs.startInspection(arjun, c, "Phone received at the Whitefield shop");
+        quote(arjun, c, "Battery health at 71%, slight swelling. No other faults found.", 600, "SM-EB-BA546", 0, null, 1, 90);
+        repairs.approveQuotation(diya, c);
 
-        // D. Refrigerator not cooling - diagnosed, waiting for quotations.
+        // D. Technician Assigned automatically: refrigerator not cooling.
         Long fridge = device(diya, "Whirlpool", "IF INV CNV 278 ELT", "Kitchen fridge", 2021);
         repair(diya, fridge, "Fridge not cooling", "The fridge compartment is warm although the freezer still works.",
-                Set.of("NOT_COOLING"), hebbal);
+                Set.of("NOT_COOLING"), hebbal, true);
 
-        // E. Dell laptop not booting - completed, 4 stars.
+        // E. Repair Completed: Dell laptop not booting.
         Long dell = device(diya, "Dell", "Inspiron 15 3520", "Work laptop", 2022);
         Long e = repair(diya, dell, "Laptop stuck on boot screen",
                 "Shows 'No bootable device' after a Windows update. Very slow before that.",
-                Set.of("NOT_BOOTING", "SLOW_PERFORMANCE"), hebbal);
-        Long eq = quote(ravi, e, 900, "SSD-NVME-512", 1, 180, "Replace failing SSD and reinstall Windows.");
-        repairs.acceptEstimate(diya, e, eq);
-        repairs.start(ravi, e, null);
-        repairs.complete(ravi, e, "New SSD installed, data recovered from old drive");
+                Set.of("NOT_BOOTING", "SLOW_PERFORMANCE"), hebbal, false);
+        fullRepair(diya, ravi, e, "SSD fails SMART checks with many reallocated sectors; data still readable.", 900,
+                "SSD-NVME-512", 300, "Data backup to customer's drive", 1, 180,
+                "New SSD installed, data recovered from old drive");
         repairs.review(diya, e, new ReviewCreate(4, "Good work, took a day longer than promised."));
 
-        // F. Samsung TV no picture - completed, 4 stars.
+        // F. Repair Completed: Samsung TV with sound but no picture.
         Long tv = device(aarav, "Samsung", "Crystal 4K UA43CUE60", "Living room TV", 2023);
-        Long f = repair(aarav, tv, "Sound but no picture", "TV has sound but the screen stays black; a torch shows a faint image.",
-                Set.of("SOUND_NO_PICTURE"), btm);
-        Long fq = quote(imran, f, 1200, "LED-43-9x2", 1, 90, "Backlight strip replacement.");
-        repairs.acceptEstimate(aarav, f, fq);
-        repairs.start(imran, f, null);
-        repairs.complete(imran, f, "All backlight strips replaced");
+        Long f = repair(aarav, tv, "Sound but no picture",
+                "TV has sound but the screen stays black; a torch shows a faint image.",
+                Set.of("SOUND_NO_PICTURE"), btm, false);
+        fullRepair(aarav, imran, f, "Two LED backlight strips are dead; panel and T-con board are fine.", 1200,
+                "LED-43-9x2", 200, "Home visit", 1, 90, "All backlight strips replaced");
         repairs.review(aarav, f, new ReviewCreate(4, "Fixed at home, fair price."));
 
-        log.info("Demo data loaded: 6 technicians, 2 customers, 6 repair requests (logins in README)");
+        // G. Quotation Provided: iPad screen, waiting for the customer to compare it with the estimate.
+        Long ipad = device(aarav, "Apple", "iPad (9th generation)", "Study iPad", 2022);
+        Long g = repair(aarav, ipad, "Cracked iPad glass",
+                "Dropped it; the glass is cracked across the middle but the display underneath still works.",
+                Set.of("CRACKED_SCREEN"), btm, false);
+        assign(aarav, g, priya);
+        repairs.startInspection(priya, g, null);
+        quote(priya, g, "Digitizer glass cracked; LCD and home button undamaged.", 900, "AP-IPAD9-DIG", 250,
+                "Adhesive kit and screen protector", 2, 90);
+
+        // H. Device Inspection: HP laptop overheating.
+        Long hp = device(diya, "HP", "Pavilion 15-eg3000", "College laptop", 2022);
+        Long h = repair(diya, hp, "Laptop overheats and shuts down",
+                "Gets very hot during video calls and turns off suddenly. The fan is loud.",
+                Set.of("OVERHEATING", "LOUD_FAN"), hebbal, false);
+        assign(diya, h, ravi);
+        repairs.startInspection(ravi, h, "Laptop received; checking fan and thermal paste");
+
+        // I. Cancelled by the customer: washing machine noise.
+        Long washer = device(aarav, "LG", "FHM1207SDL 7kg Front Load", null, 2020);
+        Long i = repair(aarav, washer, "Loud banging during spin",
+                "Very loud banging noise during the spin cycle.", Set.of("LOUD_NOISE"), btm, false);
+        assign(aarav, i, meena);
+        repairs.cancel(aarav, i, "Noise stopped after levelling the machine");
+
+        log.info("Demo data loaded: 6 technicians, 2 customers, 9 repair requests covering every stage (logins in README)");
     }
 
     private AuthPrincipal tech(String name, String email, String business, String city, double lat, double lng,
@@ -189,16 +208,31 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private Long repair(AuthPrincipal customer, Long deviceId, String title, String description, Set<String> symptoms,
-                        double[] loc) {
-        return repairs.create(customer, new RepairCreate(deviceId, title, description, symptoms, loc[0], loc[1]))
-                .summary().id();
+                        double[] loc, boolean autoAssign) {
+        return repairs.create(customer, new RepairCreate(deviceId, title, description, symptoms, loc[0], loc[1], null,
+                autoAssign)).summary().id();
     }
 
-    private Long quote(AuthPrincipal tech, Long repairId, int labour, String partNumber, int days, int warranty,
-                       String notes) {
+    private void assign(AuthPrincipal customer, Long repairId, AuthPrincipal tech) {
+        Long techId = technicians.byUser(tech.userId()).getId();
+        repairs.assign(customer, repairId, new AssignRequest(techId, null));
+    }
+
+    private void quote(AuthPrincipal tech, Long repairId, String findings, int labour, String partNumber,
+                       int additional, String additionalNote, int days, int warranty) {
         Long partId = partNumber == null ? null : parts.findByPartNumber(partNumber).orElseThrow().getId();
-        return repairs.submitEstimate(tech, repairId,
-                new EstimateCreate(BigDecimal.valueOf(labour), partId, null, days, warranty, notes)).id();
+        repairs.submitQuotation(tech, repairId, new QuotationCreate(findings, partId, null, BigDecimal.valueOf(labour),
+                BigDecimal.valueOf(additional), additionalNote, days, warranty, null));
     }
 
+    /** Runs a repair through all six stages. */
+    private void fullRepair(AuthPrincipal customer, AuthPrincipal tech, Long repairId, String findings, int labour,
+                            String partNumber, int additional, String additionalNote, int days, int warranty,
+                            String completionNote) {
+        assign(customer, repairId, tech);
+        repairs.startInspection(tech, repairId, null);
+        quote(tech, repairId, findings, labour, partNumber, additional, additionalNote, days, warranty);
+        repairs.approveQuotation(customer, repairId);
+        repairs.complete(tech, repairId, completionNote);
+    }
 }

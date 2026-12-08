@@ -10,7 +10,6 @@ import com.repairloop.security.CurrentUser;
 import com.repairloop.service.RepairService;
 import com.repairloop.service.TechnicianService;
 import com.repairloop.web.dto.RepairDtos.EstimateDto;
-import com.repairloop.web.dto.RepairDtos.OpenJobDto;
 import com.repairloop.web.dto.RepairDtos.RepairSummaryDto;
 import com.repairloop.web.dto.TechnicianDtos.TechnicianDto;
 import com.repairloop.web.dto.TechnicianDtos.TechnicianProfileDto;
@@ -56,23 +55,13 @@ public class TechnicianController {
         return technicians.update(CurrentUser.get().userId(), in);
     }
 
-    @GetMapping("/api/technician/jobs/open")
-    public List<OpenJobDto> openJobs() {
-        return technicians.openJobs(CurrentUser.get().userId());
-    }
-
     @GetMapping("/api/technician/jobs/assigned")
     public List<RepairSummaryDto> assigned() {
         return repairs.assigned(CurrentUser.get().userId());
     }
 
-    @GetMapping("/api/technician/estimates")
-    public List<EstimateDto> estimates() {
-        return repairs.myEstimates(CurrentUser.get().userId());
-    }
-
-    @PostMapping("/api/technician/estimates/{id}/withdraw")
-    public EstimateDto withdraw(@PathVariable Long id) {
-        return repairs.withdrawEstimate(CurrentUser.get(), id);
+    @GetMapping("/api/technician/quotations")
+    public List<EstimateDto> quotations() {
+        return repairs.myQuotations(CurrentUser.get().userId());
     }
 }

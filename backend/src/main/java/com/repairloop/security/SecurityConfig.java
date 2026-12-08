@@ -54,9 +54,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/register", "/api/auth/login", "/api/auth/forgot-password",
                         "/api/auth/reset-password", "/api/auth/config").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/catalog/**", "/api/parts/**", "/api/technicians/**",
-                        "/api/files/**").permitAll()
+                        "/api/files/**", "/api/impact").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/diagnosis/preview", "/api/parts/compare",
-                        "/api/analysis/repair-vs-replace").permitAll()
+                        "/api/analysis/repair-vs-replace", "/api/analysis/cost-estimate").permitAll()
                 .requestMatchers("/actuator/health/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
                         "/error").permitAll()
                 .requestMatchers("/api/admin/**").hasRole("ADMIN")

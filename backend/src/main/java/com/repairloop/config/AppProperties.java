@@ -47,11 +47,7 @@ public record AppProperties(
     public record Cors(List<String> allowedOrigins) {
     }
 
-    /** @param storage {@code local} (disk) or {@code s3} (any S3-compatible object store) */
-    public record Upload(String storage, String dir, long maxBytes, List<String> allowedTypes, S3 s3) {
-    }
-
-    public record S3(String bucket, String region, String endpoint, String prefix) {
+    public record Upload(String dir, long maxBytes, List<String> allowedTypes) {
     }
 
     /**
@@ -59,10 +55,11 @@ public record AppProperties(
      * the scorer normalises over the components that are available.
      */
     public record Ranking(double ratingWeight, double expertiseWeight, double costWeight,
-                          double availabilityWeight, double distanceWeight,
-                          double distanceDecayKm, int notifyTopTechnicians) {
+                          double availabilityWeight, double experienceWeight, double distanceWeight,
+                          double distanceDecayKm, int notifyTopTechnicians, double defaultHourlyRate) {
     }
 
+    /** @param validityDays how long a quotation stays valid before it can no longer be approved */
     public record Estimates(int validityDays) {
     }
 

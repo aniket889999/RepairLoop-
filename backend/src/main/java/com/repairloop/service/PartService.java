@@ -1,12 +1,15 @@
 package com.repairloop.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -20,6 +23,7 @@ import com.repairloop.domain.Compatibility;
 import com.repairloop.domain.DeviceCategory;
 import com.repairloop.domain.DeviceModel;
 import com.repairloop.domain.Part;
+import com.repairloop.domain.PartQuality;
 import com.repairloop.domain.RepairCategory;
 import com.repairloop.repository.CompatibilityRepository;
 import com.repairloop.repository.DeviceModelRepository;
@@ -32,6 +36,8 @@ import com.repairloop.web.dto.PartDtos.CompatibilityDto;
 import com.repairloop.web.dto.PartDtos.CompatibilityUpsert;
 import com.repairloop.web.dto.PartDtos.CompatiblePartDto;
 import com.repairloop.web.dto.PartDtos.PartDto;
+import com.repairloop.web.dto.PartDtos.PartFinderResult;
+import com.repairloop.web.dto.PartDtos.PriceStat;
 import com.repairloop.web.dto.PartDtos.PartUpsert;
 
 /** Module 3: compatible spare-parts finder, comparison and parts administration. */
@@ -63,7 +69,7 @@ public class PartService {
         for (Part p : candidates) {
             Match m = matcher.match(model, p, records.get(p.getId()));
             if (m != null) {
-                out.add(new CompatiblePartDto(DtoMapper.part(p), m.type(), m.score(), m.reasons(), p.getStock() > 0));
+                out.add(compatible(p, m));
             }
         }
         out.sort(Comparator.comparingInt(CompatiblePartDto::matchScore).reversed()
@@ -83,8 +89,63 @@ public class PartService {
         Part p = find(partId);
         Compatibility rec = compatibility.findByDeviceModelIdAndPartId(deviceModelId, partId).orElse(null);
         Match m = matcher.match(model, p, rec);
-        return Optional.ofNullable(m).map(x -> new CompatiblePartDto(DtoMapper.part(p), x.type(), x.score(),
-                x.reasons(), p.getStock() > 0));
+        return Optional.ofNullable(m).map(x -> compatible(p, x));
+    }
+
+    public static final int LOW_STOCK = 3;
+
+    static String availability(int stock) {
+        return stock <= 0 ? "OUT_OF_STOCK" : stock <= LOW_STOCK ? "LOW_STOCK" : "IN_STOCK";
+    }
+
+    private static CompatiblePartDto compatible(Part p, Match m) {
+        return new CompatiblePartDto(DtoMapper.part(p), m.type(), m.score(), m.reasons(), p.getStock() > 0,
+                availability(p.getStock()));
+    }
+
+    /**
+     * Spare-parts finder: compatible parts for a model, filtered by text, repair type, quality, stock and
+     * price, with a price comparison per repair type computed over all compatible parts.
+     *
+     * @param sort BEST_MATCH (default), PRICE_ASC, PRICE_DESC or WARRANTY
+     */
+    public PartFinderResult find(Long deviceModelId, RepairCategory category, String q, PartQuality quality,
+                                 boolean inStockOnly, BigDecimal maxPrice, String sort) {
+        DeviceModel model = model(deviceModelId);
+        List<CompatiblePartDto> all = compatibleParts(deviceModelId, category);
+        String text = q == null || q.isBlank() ? null : q.trim().toLowerCase(Locale.ROOT);
+        List<CompatiblePartDto> filtered = new ArrayList<>(all.stream()
+                .filter(c -> text == null || (c.part().name() + " " + c.part().partNumber() + " "
+                        + Objects.toString(c.part().brand(), "")).toLowerCase(Locale.ROOT).contains(text))
+                .filter(c -> quality == null || c.part().quality() == quality)
+                .filter(c -> !inStockOnly || c.inStock())
+                .filter(c -> maxPrice == null || c.part().price().compareTo(maxPrice) <= 0)
+                .toList());
+        Comparator<CompatiblePartDto> order = switch (sort == null ? "" : sort.toUpperCase(Locale.ROOT)) {
+            case "PRICE_ASC" -> Comparator.comparing(c -> c.part().price());
+            case "PRICE_DESC" -> Comparator.comparing((CompatiblePartDto c) -> c.part().price()).reversed();
+            case "WARRANTY" -> Comparator.comparingInt((CompatiblePartDto c) -> c.part().warrantyMonths()).reversed()
+                    .thenComparing(c -> c.part().price());
+            default -> null;
+        };
+        if (order != null) {
+            filtered.sort(order);
+        }
+        Map<RepairCategory, List<CompatiblePartDto>> byType = all.stream()
+                .collect(Collectors.groupingBy(c -> c.part().category(), LinkedHashMap::new, Collectors.toList()));
+        List<PriceStat> stats = byType.entrySet().stream().map(e -> {
+            List<CompatiblePartDto> list = e.getValue();
+            BigDecimal sum = list.stream().map(c -> c.part().price()).reduce(BigDecimal.ZERO, BigDecimal::add);
+            CompatiblePartDto cheapest = list.stream().min(Comparator.comparing(c -> c.part().price())).orElseThrow();
+            CompatiblePartDto warranty = list.stream()
+                    .max(Comparator.comparingInt(c -> c.part().warrantyMonths())).orElseThrow();
+            return new PriceStat(e.getKey(), e.getKey().getLabel(), list.size(), cheapest.part().price(),
+                    list.stream().map(c -> c.part().price()).max(Comparator.naturalOrder()).orElseThrow(),
+                    sum.divide(BigDecimal.valueOf(list.size()), 2, RoundingMode.HALF_UP), cheapest.part().id(),
+                    warranty.part().id());
+        }).sorted(Comparator.comparing(PriceStat::label)).toList();
+        return new PartFinderResult(model.getId(), model.getBrand() + " " + model.getModelName(), all.size(),
+                filtered, stats);
     }
 
     public List<PartDto> search(String q, RepairCategory category, DeviceCategory deviceCategory) {

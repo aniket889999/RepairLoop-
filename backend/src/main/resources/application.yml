@@ -78,28 +78,23 @@ app:
   cors:
     allowed-origins: ${CORS_ORIGINS:http://localhost:*,http://127.0.0.1:*}   # origin patterns
   upload:
-    storage: ${UPLOAD_STORAGE:local}   # local | s3
     dir: ${UPLOAD_DIR:./uploads}
-    s3:
-      bucket: ${S3_BUCKET:}
-      region: ${S3_REGION:us-east-1}
-      endpoint: ${S3_ENDPOINT:}          # set for Cloudflare R2 / MinIO; empty for AWS
-      prefix: ${S3_PREFIX:uploads/}
     max-bytes: 5242880
     allowed-types: image/jpeg,image/png,image/webp
   ranking:
-    rating-weight: 0.30
+    rating-weight: 0.25
     expertise-weight: 0.25
     cost-weight: 0.20
     availability-weight: 0.15
-    distance-weight: 0.10
+    experience-weight: 0.10
+    distance-weight: 0.05
     distance-decay-km: 15
     notify-top-technicians: 3
+    default-hourly-rate: 500      # rupees/hour when no technician rate is known (cost estimator)
   estimates:
     validity-days: 7
   jobs:
-    estimate-expiry-cron: "0 0 * * * *"     # hourly
-    stale-request-cron: "0 0 9 * * *"       # daily 09:00
+    stale-request-cron: "0 0 9 * * *"       # daily 09:00: reminders for repairs waiting on someone
     cleanup-cron: "0 30 3 * * *"            # daily 03:30: purge expired password-reset links
   seed:
     demo-data: ${SEED_DEMO_DATA:false}

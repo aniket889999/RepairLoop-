@@ -35,8 +35,19 @@ public final class PartDtos {
                              @Size(max = 1000) String description, Map<String, String> specs) {
     }
 
+    /** availability is IN_STOCK, LOW_STOCK (3 or fewer left) or OUT_OF_STOCK. */
     public record CompatiblePartDto(PartDto part, MatchType matchType, int matchScore, List<String> reasons,
-                                    boolean inStock) {
+                                    boolean inStock, String availability) {
+    }
+
+    /** Price comparison across the compatible parts of one repair type. */
+    public record PriceStat(RepairCategory category, String label, int options, BigDecimal min, BigDecimal max,
+                            BigDecimal average, Long cheapestPartId, Long longestWarrantyPartId) {
+    }
+
+    /** Filtered finder result: only parts that fit the chosen model are ever returned. */
+    public record PartFinderResult(Long deviceModelId, String deviceModelName, int totalCompatible,
+                                   List<CompatiblePartDto> parts, List<PriceStat> priceComparison) {
     }
 
     public record CompareRequest(@NotEmpty @Size(max = 4) List<Long> partIds, Long deviceModelId) {

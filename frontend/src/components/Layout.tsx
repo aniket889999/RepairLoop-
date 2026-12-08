@@ -1,11 +1,12 @@
 import { Bell, LogOut, UserCog, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { get } from '../api/client';
 import { homeFor, useAuth } from '../auth/AuthContext';
+import { useAppDispatch, useAppSelector } from '../store';
+import { fetchUnread } from '../store/notificationsSlice';
 
 const LINKS = {
-  PUBLIC: [['/parts', 'Parts finder'], ['/technicians', 'Technicians'], ['/analyzer', 'Repair vs replace']],
+  PUBLIC: [['/parts', 'Parts finder'], ['/technicians', 'Technicians'], ['/analyzer', 'Repair vs replace'], ['/impact', 'Impact']],
   CUSTOMER: [['/dashboard', 'Dashboard'], ['/devices', 'My devices'], ['/repairs/new', 'New repair']],
   TECHNICIAN: [['/technician', 'Jobs'], ['/technician/profile', 'My profile']],
   ADMIN: [['/admin', 'Overview'], ['/admin/catalog', 'Catalogue'], ['/admin/users', 'Users'], ['/admin/repairs', 'Repairs']],
@@ -15,15 +16,16 @@ export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const [unread, setUnread] = useState(0);
+  const dispatch = useAppDispatch();
+  const unread = useAppSelector((s) => s.notifications.unread);
 
   useEffect(() => {
     if (!user) return;
-    const load = () => get<{ count: number }>('/api/notifications/unread-count').then((r) => setUnread(r.count)).catch(() => {});
-    void load();
+    const load = () => void dispatch(fetchUnread());
+    load();
     const t = setInterval(load, 30000);
     return () => clearInterval(t);
-  }, [user, location.pathname]);
+  }, [user, location.pathname, dispatch]);
 
   const roleLinks = user ? LINKS[user.role] : [];
   return (

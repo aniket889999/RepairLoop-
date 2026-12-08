@@ -19,11 +19,11 @@ import com.repairloop.service.engine.TechnicianScorer.Ranked;
 class TechnicianScorerTest {
 
     private final TechnicianScorer scorer = new TechnicianScorer(
-            new TechnicianScorer.Weights(0.30, 0.25, 0.20, 0.15, 0.10, 15));
+            new TechnicianScorer.Weights(0.25, 0.25, 0.20, 0.15, 0.10, 0.05, 15));
 
     private static Candidate tech(long id, double rating, int count, Set<RepairCategory> skills, int cost,
                                   boolean available, int active, Double lat, Double lng) {
-        return new Candidate(id, rating, count, skills, Set.of(DeviceCategory.LAPTOP), 5, BigDecimal.valueOf(cost),
+        return new Candidate(id, rating, count, skills, Set.of(DeviceCategory.LAPTOP), 5, 10, BigDecimal.valueOf(cost),
                 available, active, 5, lat, lng);
     }
 

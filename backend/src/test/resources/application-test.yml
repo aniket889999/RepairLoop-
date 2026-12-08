@@ -19,5 +19,4 @@ app:
     demo-data: false
     admin-password: Admin@123
   jobs:
-    estimate-expiry-cron: "-"
     stale-request-cron: "-"

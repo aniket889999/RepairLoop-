@@ -12,7 +12,8 @@ describe('format helpers', () => {
   });
   it('maps statuses to tones', () => {
     expect(statusTone('COMPLETED')).toBe('success');
-    expect(statusTone('ESTIMATE_PROVIDED')).toBe('warning');
+    expect(statusTone('QUOTATION_PROVIDED')).toBe('warning');
+    expect(statusTone('INSPECTION')).toBe('info');
   });
   it('formats ratios as percentages', () => {
     expect(pct(0.756)).toBe('76%');
