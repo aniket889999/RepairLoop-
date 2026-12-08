@@ -23,6 +23,7 @@ export function Home() {
           <div className="row gap">
             <Link to="/register" className="btn btn-primary">Start a repair <ArrowRight size={16} /></Link>
             <Link to="/parts" className="btn btn-secondary">Find a spare part</Link>
+            <Link to="/impact" className="btn btn-link"><Recycle size={16} /> See our e-waste impact</Link>
           </div>
           {config?.demoMode && <p className="muted small">Demo logins: customer@repairloop.dev / Customer@123 · ravi@repairloop.dev / Tech@1234 · admin@repairloop.dev / Admin@123</p>}
         </div>
