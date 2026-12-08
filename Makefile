@@ -1,4 +1,4 @@
-.PHONY: help dev-api dev-api-mysql dev-web test test-api test-web smoke up down logs
+.PHONY: help dev-api dev-api-mysql dev-web reset-dev-db test test-api test-web smoke up down logs
 
 help:            ## Show this help
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -11,6 +11,10 @@ dev-api-mysql:   ## Run the API against a local MySQL (DB_URL/DB_USERNAME/DB_PAS
 
 dev-web:         ## Run the React dev server on :5173 (proxies /api to :8080)
 	cd frontend && npm install && npm run dev
+
+reset-dev-db:    ## Delete the local H2 database so the next dev-api start reloads fresh demo data
+	rm -f backend/data/repairloop.mv.db backend/data/repairloop.trace.db
+	@echo "Local H2 database removed. Run 'make dev-api' to recreate it with demo data."
 
 test: test-api test-web ## Run all automated tests
 
