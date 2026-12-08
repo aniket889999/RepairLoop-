@@ -1,11 +1,20 @@
 import { Plus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { get } from '../../api/client';
-import type { RepairSummary } from '../../api/types';
+import type { RepairStatus, RepairSummary } from '../../api/types';
 import { useApi } from '../../api/useApi';
 import { useAuth } from '../../auth/AuthContext';
 import { Card, Empty, ErrorBox, Spinner, Stat, StatusBadge } from '../../components/ui';
 import { date, inr } from '../../lib/format';
+
+/** What the customer should expect or do next at each stage. */
+const CUSTOMER_NEXT: Partial<Record<RepairStatus, string>> = {
+  SUBMITTED: 'Choose a technician',
+  TECHNICIAN_ASSIGNED: 'Waiting for the technician to start',
+  INSPECTION: 'Technician is inspecting',
+  QUOTATION_PROVIDED: 'Approve or reject the quotation',
+  IN_PROGRESS: 'Repair under way',
+};
 
 /** Module 1: customer dashboard with active repairs and repair history. */
 export function CustomerDashboard() {
@@ -34,7 +43,7 @@ export function CustomerDashboard() {
             <Stat label="Spent on repairs" value={inr(spent)} />
           </div>
           <Card title="Active repairs">
-            {active.length === 0 ? <Empty>No active repairs. <Link to="/repairs/new">Submit one</Link>.</Empty> : <RepairTable rows={active} />}
+            {active.length === 0 ? <Empty>No active repairs. <Link to="/repairs/new">Submit one</Link>.</Empty> : <RepairTable rows={active} nextStep={CUSTOMER_NEXT} />}
           </Card>
           <Card title="Repair history">
             {history.length === 0 ? <Empty>Your completed repairs will appear here.</Empty> : <RepairTable rows={history} />}
@@ -45,7 +54,9 @@ export function CustomerDashboard() {
   );
 }
 
-export function RepairTable({ rows, showCustomer = false }: { rows: RepairSummary[]; showCustomer?: boolean }) {
+export function RepairTable({ rows, showCustomer = false, nextStep }: {
+  rows: RepairSummary[]; showCustomer?: boolean; nextStep?: Partial<Record<RepairStatus, string>>;
+}) {
   return (
     <div className="table-wrap">
       <table className="table-responsive">
@@ -56,7 +67,8 @@ export function RepairTable({ rows, showCustomer = false }: { rows: RepairSummar
               <td data-label="Repair"><Link to={`/repairs/${r.id}`}>#{r.id} {r.title}</Link></td>
               <td data-label="Device">{r.deviceName}</td>
               {showCustomer && <td data-label="Customer">{r.customerName}</td>}
-              <td data-label="Status"><StatusBadge status={r.status} label={r.statusLabel} /></td>
+              <td data-label="Status"><StatusBadge status={r.status} label={r.statusLabel} />
+                {nextStep?.[r.status] && <div className="muted small">{nextStep[r.status]}</div>}</td>
               <td data-label="Technician">{r.technicianName ?? '—'}</td>
               <td data-label="Estimate">{inr(r.estimatedTotal)}</td>
               <td data-label="Quotation">{r.acceptedTotal != null ? <strong>{inr(r.acceptedTotal)}</strong> : inr(r.quotedTotal)}</td>
