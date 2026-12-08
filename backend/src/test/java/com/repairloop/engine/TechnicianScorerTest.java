@@ -76,6 +76,18 @@ class TechnicianScorerTest {
     }
 
     @Test
+    void moreExperienceAndCompletedJobsScoreHigher() {
+        Candidate junior = new Candidate(1L, 4, 5, Set.of(), Set.of(DeviceCategory.LAPTOP), 1, 0,
+                BigDecimal.valueOf(1000), true, 0, 5, null, null);
+        Candidate senior = new Candidate(2L, 4, 5, Set.of(), Set.of(DeviceCategory.LAPTOP), 12, 80,
+                BigDecimal.valueOf(1000), true, 0, 5, null, null);
+        List<Ranked> r = scorer.rank(need, List.of(junior, senior));
+        assertThat(r.get(0).technicianId()).isEqualTo(2L);
+        assertThat(r.get(0).breakdown().get("experience")).isEqualTo(1.0);
+        assertThat(r.get(1).breakdown().get("experience")).isBetween(0.0, 0.1);
+    }
+
+    @Test
     void haversineMatchesKnownDistance() {
         // Bengaluru MG Road to Kempegowda airport is roughly 30 km in a straight line
         assertThat(TechnicianScorer.haversineKm(12.9756, 77.6050, 13.1986, 77.7066)).isCloseTo(27.2, within(1.5));
